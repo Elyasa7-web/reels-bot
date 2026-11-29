@@ -1,0 +1,210 @@
+// Mobile-first control panel served at "/".
+export const PANEL_HTML = /* html */ `<!doctype html>
+<html lang="tr"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0d14">
+<title>Reels Bot</title>
+<style>
+:root{--bg:#0b0d14;--card:#151926;--line:#262b3d;--text:#eef0f7;--mute:#9aa1b8;--acc:#43e0c0;--acc2:#a774ff;--bad:#ff6b7a}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{position:sticky;top:0;z-index:5;background:rgba(11,13,20,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);padding:12px 16px calc(10px);padding-top:max(12px,env(safe-area-inset-top))}
+h1{margin:0 0 10px;font-size:20px;letter-spacing:.2px}h1 span{color:var(--acc)}
+nav{display:flex;gap:5px}nav button{flex:1;white-space:nowrap;padding:8px 4px;font-size:13.5px;min-width:0}
+main{padding:14px 14px 90px;max-width:720px;margin:0 auto}
+button,.btn{appearance:none;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:12px;padding:10px 14px;font:inherit;font-weight:600;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px}
+button.on{background:var(--acc);color:#04120e;border-color:var(--acc)}
+.primary{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#08101a;border:0}
+.danger{color:var(--bad)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px;margin-bottom:14px}
+video{width:100%;max-height:70vh;border-radius:12px;background:#000;display:block}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.row>*{flex:1}
+.meta{color:var(--mute);font-size:13px;margin-top:8px}
+.cap{white-space:pre-wrap;font-size:14px;background:#0f121c;border-radius:10px;padding:10px;margin-top:10px;max-height:150px;overflow:auto}
+input,textarea{width:100%;background:#0f121c;color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px;font:inherit}
+textarea{min-height:170px;font-family:ui-monospace,Consolas,monospace;font-size:14px}
+label{display:block;color:var(--mute);font-size:13px;margin:10px 0 4px}
+.list>div{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}.list>div span{flex:1;word-break:break-word}
+.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#222842;border:1px solid var(--line);padding:12px 16px;border-radius:12px;display:none;max-width:90vw;z-index:9}
+.empty{color:var(--mute);text-align:center;padding:40px 10px}
+.hide{display:none}.pill{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line)}
+progress{width:100%;height:8px;margin-top:8px}
+</style></head><body>
+<header>
+  <h1>Reels <span>Bot</span></h1>
+  <nav id="tabs" class="hide">
+    <button data-tab="videos" class="on">🎬 Videolar</button>
+    <button data-tab="music">🎵 Müzik</button>
+    <button data-tab="queue">📋 Kuyruk</button>
+    <button data-tab="run">▶️ Üret</button>
+  </nav>
+</header>
+<main>
+  <section id="login" class="card hide">
+    <label for="pw">Panel şifresi</label>
+    <input id="pw" type="password" autocomplete="current-password">
+    <div class="row"><button class="primary" id="loginBtn">Giriş</button></div>
+  </section>
+
+  <section id="videos" class="hide"></section>
+
+  <section id="music" class="hide">
+    <div class="card">
+      <b>Şarkı yükle</b>
+      <div class="meta">mp3 / m4a / wav — telefondan da seçebilirsin. Dosya adı, videodaki şarkı adı olur.</div>
+      <div class="row"><input type="file" id="musicFile" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg" multiple></div>
+      <progress id="upProg" class="hide" max="100" value="0"></progress>
+    </div>
+    <div class="card"><b>Şarkılar</b><div id="musicList" class="list"></div></div>
+    <div class="card">
+      <b>Şarkı başlangıç noktaları (cues.json)</b>
+      <div class="meta">Örnek: {"sarki.mp3": "1:05"} — otomatik videolarda o şarkı bu saniyeden başlar.</div>
+      <textarea id="cues" spellcheck="false"></textarea>
+      <div class="row"><button id="saveCues" class="primary">Kaydet</button></div>
+    </div>
+  </section>
+
+  <section id="queue" class="hide">
+    <div class="card">
+      <b>Sıradaki videolar</b>
+      <div class="meta">Her satır bir video, kullanılınca silinir:<br><code>şarkı adı | başlangıç | tema | halka sayısı</code><br>Örn: <code>stressed out | 0:45 | gold</code> — boşsa bot rastgele seçer.<br>Temalar: aurora, gold, mono, sunset, neon, ice, ember</div>
+      <textarea id="queueText" spellcheck="false"></textarea>
+      <div class="row"><button id="saveQueue" class="primary">Kaydet</button></div>
+    </div>
+  </section>
+
+  <section id="run" class="hide">
+    <div class="card">
+      <b>Şimdi video üret</b>
+      <div class="meta">Her gün 08:00'de otomatik 2 video üretilir. Buradan ekstra üretebilirsin (~15 dk/video).</div>
+      <label>Adet</label><input id="rCount" type="number" min="1" max="5" value="1">
+      <label>Şarkı (boş = kuyruk / rastgele)</label><input id="rSong" placeholder="ör. stressed out">
+      <label>Başlangıç (boş = otomatik nakarat)</label><input id="rStart" placeholder="ör. 1:05">
+      <label>Süre sn (boş = 45-60)</label><input id="rSec" type="number" min="10" max="90">
+      <div class="row"><button id="runBtn" class="primary">▶️ Üretimi başlat</button></div>
+    </div>
+    <div class="card"><b>Son çalışmalar</b><div id="runs" class="list"></div></div>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+const $ = (s) => document.querySelector(s);
+const toast = (m) => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 3200); };
+const fmtSize = (b) => b > 1e6 ? (b / 1e6).toFixed(1) + " MB" : (b / 1e3).toFixed(0) + " KB";
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fileUrl = (key, dl) => "/api/file?key=" + encodeURIComponent(key) + (dl ? "&dl=1" : "");
+
+async function api(path, opts = {}) {
+  const res = await fetch("/api/" + path, { credentials: "same-origin", ...opts });
+  if (res.status === 401) { showLogin(); throw new Error("Giriş gerekli"); }
+  const ct = res.headers.get("content-type") || "";
+  const data = ct.includes("json") ? await res.json() : await res.text();
+  if (!res.ok) throw new Error(data.error || res.status);
+  return data;
+}
+
+function showLogin() { $("#login").classList.remove("hide"); $("#tabs").classList.add("hide"); document.querySelectorAll("main>section:not(#login)").forEach((s) => s.classList.add("hide")); }
+$("#loginBtn").onclick = async () => {
+  const res = await fetch("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: $("#pw").value }) });
+  if (!res.ok) return toast("Şifre yanlış");
+  $("#login").classList.add("hide"); $("#pw").value = ""; start();
+};
+$("#pw").addEventListener("keydown", (e) => e.key === "Enter" && $("#loginBtn").click());
+
+function openTab(name) {
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
+  ["videos", "music", "queue", "run"].forEach((t) => $("#" + t).classList.toggle("hide", t !== name));
+  ({ videos: loadVideos, music: loadMusic, queue: loadQueue, run: loadRuns })[name]().catch((e) => toast(e.message));
+}
+document.querySelectorAll("#tabs button").forEach((b) => b.onclick = () => openTab(b.dataset.tab));
+
+async function loadVideos() {
+  const { videos } = await api("videos");
+  const box = $("#videos");
+  if (!videos.length) { box.innerHTML = '<div class="empty">Henüz video yok. Her sabah 08:00\\'de 2 video gelir.</div>'; return; }
+  box.innerHTML = videos.map((v, i) => \`
+    <div class="card">
+      <video controls playsinline preload="none" \${v.jpg ? 'poster="' + fileUrl(v.jpg.key) + '"' : ""} src="\${fileUrl(v.mp4.key)}"></video>
+      <div class="meta">\${esc(v.id)} · \${fmtSize(v.mp4.size)}</div>
+      \${v.caption ? '<div class="cap">' + esc(v.caption) + "</div>" : ""}
+      <div class="row">
+        <a class="btn primary" href="\${fileUrl(v.mp4.key, true)}" download>⬇️ İndir</a>
+        <button data-share="\${i}">📲 Kaydet / Paylaş</button>
+      </div>
+      <div class="row">
+        \${v.caption ? '<button data-copy="' + i + '">📋 Açıklamayı kopyala</button>' : ""}
+        <button class="danger" data-del="\${esc(v.id)}">🗑 Sil</button>
+      </div>
+    </div>\`).join("");
+  box.querySelectorAll("[data-copy]").forEach((b) => b.onclick = async () => { await navigator.clipboard.writeText(videos[b.dataset.copy].caption); toast("Açıklama kopyalandı"); });
+  box.querySelectorAll("[data-share]").forEach((b) => b.onclick = () => shareVideo(videos[b.dataset.share], b));
+  box.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
+    if (!confirm("Bu video kalıcı olarak silinsin mi?")) return;
+    await api("video?id=" + encodeURIComponent(b.dataset.del), { method: "DELETE" }); toast("Silindi"); loadVideos();
+  });
+}
+
+// iOS/Android share sheet → "Videoyu Kaydet" puts it straight into the gallery.
+async function shareVideo(v, btn) {
+  const name = v.mp4.key.split("/").pop();
+  try {
+    btn.disabled = true; btn.textContent = "⏳ Hazırlanıyor…";
+    const blob = await (await fetch(fileUrl(v.mp4.key), { credentials: "same-origin" })).blob();
+    const file = new File([blob], name, { type: "video/mp4" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], text: v.caption || "" });
+    } else {
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+      toast("İndiriliyor…");
+    }
+  } catch (e) { if (e.name !== "AbortError") toast("Paylaşılamadı: " + e.message); }
+  finally { btn.disabled = false; btn.textContent = "📲 Kaydet / Paylaş"; }
+}
+
+async function loadMusic() {
+  const { music } = await api("music");
+  $("#musicList").innerHTML = music.length ? music.map((m) => {
+    const name = m.key.slice(6);
+    return \`<div><span>🎵 \${esc(name)}<br><small class="meta">\${fmtSize(m.size)}</small></span><button class="danger" data-name="\${esc(name)}">Sil</button></div>\`;
+  }).join("") : '<div class="empty">Henüz şarkı yok — yukarıdan yükle.</div>';
+  $("#musicList").querySelectorAll("[data-name]").forEach((b) => b.onclick = async () => {
+    if (!confirm(b.dataset.name + " silinsin mi?")) return;
+    await api("music?name=" + encodeURIComponent(b.dataset.name), { method: "DELETE" }); loadMusic();
+  });
+  $("#cues").value = (await api("cues")) || "{\\n}";
+}
+$("#musicFile").onchange = async (e) => {
+  const files = [...e.target.files]; const prog = $("#upProg");
+  prog.classList.remove("hide");
+  for (const [i, f] of files.entries()) {
+    prog.value = (i / files.length) * 100;
+    try { await api("music?name=" + encodeURIComponent(f.name), { method: "PUT", body: f }); toast("Yüklendi: " + f.name); }
+    catch (err) { toast(f.name + ": " + err.message); }
+  }
+  prog.classList.add("hide"); e.target.value = ""; loadMusic();
+};
+$("#saveCues").onclick = async () => { try { await api("cues", { method: "PUT", body: $("#cues").value }); toast("Kaydedildi"); } catch (e) { toast(e.message); } };
+
+async function loadQueue() { $("#queueText").value = await api("queue"); }
+$("#saveQueue").onclick = async () => { await api("queue", { method: "PUT", body: $("#queueText").value }); toast("Kuyruk kaydedildi"); };
+
+async function loadRuns() {
+  const { runs, disabled, error } = await api("runs");
+  const icon = (r) => r.status !== "completed" ? "⏳" : r.conclusion === "success" ? "✅" : "❌";
+  $("#runs").innerHTML = disabled ? '<div class="empty">GITHUB_TOKEN ayarlanmamış.</div>'
+    : error ? '<div class="empty">' + esc(error) + "</div>"
+    : runs.map((r) => \`<div><span>\${icon(r)} \${new Date(r.created).toLocaleString("tr-TR")}<br><small class="meta">\${esc(r.event === "workflow_dispatch" ? "tetiklendi" : r.event)} · \${esc(r.conclusion || r.status)}</small></span><a class="btn" href="\${esc(r.url)}" target="_blank" rel="noopener">Detay</a></div>\`).join("") || '<div class="empty">Henüz çalışma yok.</div>';
+}
+$("#runBtn").onclick = async () => {
+  const body = { count: $("#rCount").value, song: $("#rSong").value.trim(), start: $("#rStart").value.trim(), seconds: $("#rSec").value };
+  try { await api("run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); toast("Başlatıldı! ~15 dk/video sonra Videolar'da."); setTimeout(loadRuns, 4000); }
+  catch (e) { toast(e.message); }
+};
+
+async function start() {
+  $("#tabs").classList.remove("hide");
+  openTab("videos");
+}
+api("videos").then(start).catch(() => {});
+</script>
+</body></html>`;

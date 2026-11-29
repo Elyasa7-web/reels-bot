@@ -1,0 +1,19 @@
+name = "reels-bot"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "reels-bot"
+
+[vars]
+# GitHub deposu (kullanıcı/repo) — panelden "Şimdi üret" butonu için
+GITHUB_REPO = "Elyasa7-web/reels-bot"
+WORKFLOW_FILE = "daily-reels.yml"
+DAILY_COUNT = "2"   # cron-job.org her tetiklediğinde üretilecek video sayısı
+
+# Gizli değerler (wrangler secret put ile girilir, buraya YAZILMAZ):
+#   PANEL_PASSWORD  – panele giriş şifresi
+#   BOT_TOKEN       – GitHub Actions'ın Worker'a bağlanma anahtarı
+#   GITHUB_TOKEN    – GitHub fine-grained token (bu repo, Actions: Read and write)
+#   CRON_TOKEN      – cron-job.org'un Worker'ı tetiklerken gönderdiği anahtar

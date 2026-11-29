@@ -1,0 +1,194 @@
+"""Ring Escape reel generator.
+
+Usage:
+    python make_reel.py            # make 1 video
+    python make_reel.py --count 2  # make 2 videos (the daily job)
+    python make_reel.py --seconds 8 --rings 300   # quick preview
+"""
+import argparse
+import json
+import logging
+import os
+import random
+import subprocess
+import sys
+import time
+from datetime import datetime
+from multiprocessing import Pool
+from pathlib import Path
+
+import audio
+import audio_mix
+import numpy as np
+import selection
+import render
+from sim import Scene, Window, build_offsets, plan_windows, simulate
+
+ROOT = Path(__file__).resolve().parent
+log = logging.getLogger("reels_bot")
+
+
+def load_config() -> dict:
+    return json.loads((ROOT / "config.json").read_text("utf-8"))
+
+
+def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
+    out_dir = ROOT / cfg["output_dir"]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    history = ROOT / cfg["history_file"]
+
+    pick = selection.choose(cfg, ROOT, opts.song, opts.start)
+    track = pick.track
+    speed = _choose_speed(cfg, opts)
+    seconds = opts.seconds or random.uniform(cfg["duration_min"], cfg["duration_max"])
+    fps, outro = cfg["fps"], cfg["outro_seconds"]
+
+    samples = audio.decode(track, speed)
+    song_len = len(samples) / audio.SR
+    if pick.start is None:
+        start = audio.best_segment(samples, seconds)
+    else:
+        start = pick.start / speed          # user time is in the original song
+        if start >= song_len - 5:
+            raise SystemExit(f"Başlangıç ({pick.start:.0f}s) şarkının sonuna çok yakın ({song_len * speed:.0f}s).")
+    seconds = min(seconds, song_len - start)
+    play_s = seconds - outro
+    n_frames = int(play_s * fps) + int(outro * fps)
+    seg = samples[int(start * audio.SR): int((start + seconds) * audio.SR)]
+    feats = audio.analyse(seg, fps, n_frames)
+
+    rnd = random.Random(random.randrange(1 << 30))
+    windows = plan_windows(feats["env"], fps, play_s, rnd,
+                           (cfg["break_rate_min"], cfg["break_rate_max"]))
+    wanted = opts.rings or pick.rings
+    if wanted:  # user asked for an exact ring count → scale every escape window
+        windows = _scale_windows(windows, wanted)
+    offsets = build_offsets(windows, rnd)
+    scene = Scene(
+        rings=sum(w.rings for w in windows),
+        inner_r=cfg["inner_radius_px"], spacing=random.uniform(9.0, 12.0),
+        ball_r=cfg["ball_radius_px"], ball_speed=cfg["ball_speed_px_s"],
+        hw=random.uniform(0.27, 0.38), seed=rnd.randrange(1 << 30),
+        offsets=tuple(offsets.tolist()),
+    )
+    log.info("escape windows: %s", ", ".join(f"{w.start / fps:.1f}-{w.end / fps:.1f}s:{w.rings}" for w in windows))
+    theme = opts.theme or pick.theme or random.choice(list(render.THEMES))
+    log.info("track=%s speed=%.2f start=%.1fs (song time %.1fs) len=%.1fs rings=%d theme=%s",
+             track.name, speed, start, start * speed, seconds, scene.rings, theme)
+
+    states = simulate(scene, windows, fps, play_s, outro)
+    stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    base = out_dir / f"{stamp}_{theme}"
+    mix_wav = base.with_suffix(".wav")
+    _build_soundtrack(cfg, track, start, seconds, speed, states, int(play_s * fps), mix_wav)
+    video = base.with_suffix(".mp4")
+    fx = {"bloom_strength": cfg["bloom_strength"] * random.uniform(0.75, 1.25),
+          "bloom_radius": cfg["bloom_radius"] * random.uniform(0.8, 1.3)}
+    try:
+        _encode(cfg, scene, theme, feats, fx, states, mix_wav, video, base.with_suffix(".jpg"))
+    finally:
+        mix_wav.unlink(missing_ok=True)
+
+    if pick.from_queue_line:
+        selection.consume_queue_line(ROOT / "queue.txt", pick.from_queue_line)
+    _write_caption(cfg, base.with_suffix(".txt"), track, speed, scene.rings)
+    _append_history(history, {"time": stamp, "track": track.name, "video": video.name,
+                              "theme": theme, "rings": scene.rings, "speed": speed,
+                              "song_start_s": round(start * speed, 2)})
+    return video
+
+
+def _scale_windows(windows: list, total: int) -> list:
+    have = sum(w.rings for w in windows)
+    scaled = [Window(w.start, w.end, max(5, round(w.rings * total / have))) for w in windows]
+    fix = total - sum(w.rings for w in scaled)
+    last = scaled[-1]
+    return scaled[:-1] + [Window(last.start, last.end, max(5, last.rings + fix))]
+
+
+def _choose_speed(cfg: dict, opts: argparse.Namespace) -> float:
+    if opts.speed is not None:
+        return opts.speed
+    return cfg["speedup_factor"] if random.random() < cfg["speedup_probability"] else 1.0
+
+
+def _build_soundtrack(cfg: dict, track: Path, start: float, seconds: float, speed: float,
+                      states: list, outro_from: int, out: Path) -> None:
+    """Muffled while the ball is trapped, loud and bright when rings break."""
+    fps = cfg["fps"]
+    music = audio_mix.load_segment(track, start, seconds, speed, audio.speed_filter)
+    if cfg["reactive_audio"]:
+        curve = np.array([s.open for s in states], np.float32)
+        mix = audio_mix.apply_reactive_mix(music, curve, fps, cfg)
+        log.info("reactive audio: open %.0f%% of the time", 100 * float((curve[:outro_from] > 0.5).mean()))
+    else:
+        mix = music
+    mix = audio_mix.finish(mix, 0.15, cfg["outro_seconds"] * 0.8, cfg["loudness_db"])
+    audio_mix.write_wav(mix, out)
+
+
+def _encode(cfg: dict, scene: Scene, theme: str, feats: dict, fx: dict, states: list,
+            audio_file: Path, video: Path, thumb: Path) -> None:
+    w, h, fps = cfg["width"], cfg["height"], cfg["fps"]
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
+           "-s", f"{w}x{h}", "-r", str(fps), "-i", "-", "-i", str(audio_file),
+           "-c:v", "libx264", "-preset", "medium", "-crf", str(cfg["crf"]), "-pix_fmt", "yuv420p",
+           "-c:a", "aac", "-b:a", "256k", "-shortest", "-movflags", "+faststart", str(video)]
+    cpus = os.cpu_count() or 2
+    # small machines (CI runners) use every core; big desktops keep 2 free and cap RAM use
+    workers = cfg["workers"] or max(1, min(8, cpus - 2 if cpus > 8 else cpus))
+    ff = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    t0 = time.time()
+    thumb_idx = len(states) // 3
+    with Pool(workers, initializer=render.init_worker,
+              initargs=(w, h, scene, theme, feats, fx)) as pool:
+        for i, frame in enumerate(pool.imap(render.render_frame, enumerate(states), chunksize=4)):
+            try:
+                ff.stdin.write(frame)
+            except BrokenPipeError as exc:
+                raise RuntimeError(f"ffmpeg stopped early at frame {i}") from exc
+            if i == thumb_idx:
+                render.save_thumbnail(frame, w, h, thumb)
+            if i % (fps * 5) == 0:
+                log.info("frame %d/%d (%.0fs)", i, len(states), time.time() - t0)
+    ff.stdin.close()
+    if ff.wait() != 0:
+        raise RuntimeError("ffmpeg encode failed")
+    log.info("done %s in %.0fs", video.name, time.time() - t0)
+
+
+def _write_caption(cfg: dict, path: Path, track: Path, speed: float, rings: int) -> None:
+    song = track.stem + (" (Sped Up)" if speed != 1.0 else "")
+    text = f"{random.choice(cfg['hooks'])}\n\n🎵 {song}\n{rings} rings\n\n{cfg['hashtags']}\n"
+    path.write_text(text, "utf-8")
+
+
+def _append_history(path: Path, entry: dict) -> None:
+    items = json.loads(path.read_text("utf-8")) if path.exists() else []
+    path.write_text(json.dumps(items + [entry], ensure_ascii=False, indent=1), "utf-8")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Ring Escape reel generator")
+    ap.add_argument("--count", type=int, default=1)
+    ap.add_argument("--seconds", type=float, help="override duration")
+    ap.add_argument("--rings", type=int, help="override ring count")
+    ap.add_argument("--theme", choices=list(render.THEMES))
+    ap.add_argument("--song", help="şarkı adı (parçası yeter) veya dosya yolu")
+    ap.add_argument("--start", help="şarkının başlangıç noktası, ör. 1:05 veya 65")
+    ap.add_argument("--speed", type=float, help="1.0 = normal, 1.18 = sped up")
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s",
+                        handlers=[logging.StreamHandler(sys.stdout),
+                                  logging.FileHandler(ROOT / "bot.log", encoding="utf-8")])
+    cfg = load_config()
+    for n in range(args.count):
+        try:
+            log.info("video %d/%d -> %s", n + 1, args.count, make_one(cfg, args))
+        except Exception:
+            log.exception("video %d failed", n + 1)
+            raise
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,81 @@
+name: Daily reels
+
+# Zamanlama cron-job.org'dan gelir (her gün 08:00 Türkiye):
+#   cron-job.org → Worker /api/cron/run → bu workflow (workflow_dispatch)
+# Paneldeki "Şimdi üret" butonu da aynı yolu kullanır.
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: "Kaç video"
+        default: "2"
+      song:
+        description: "Şarkı adı (boş = kuyruk / rastgele)"
+        default: ""
+      start:
+        description: "Başlangıç, ör. 1:05 (boş = otomatik)"
+        default: ""
+      seconds:
+        description: "Süre sn (boş = 45-60 rastgele)"
+        default: ""
+
+concurrency:
+  group: reels
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      WORKER_URL: ${{ vars.WORKER_URL }}
+      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+      IN_COUNT: ${{ github.event.inputs.count || '2' }}
+      IN_SONG: ${{ github.event.inputs.song }}
+      IN_START: ${{ github.event.inputs.start }}
+      IN_SECONDS: ${{ github.event.inputs.seconds }}
+    defaults:
+      run:
+        working-directory: reels_bot
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install ffmpeg + fonts
+        run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg fonts-dejavu-core
+
+      - name: Install Python packages
+        run: pip install -r ../requirements.txt
+
+      - name: Pull music and state from Cloudflare
+        run: python cloud_sync.py pull
+
+      - name: Render videos
+        run: |
+          args=(--count "$IN_COUNT")
+          [ -n "$IN_SONG" ] && args+=(--song "$IN_SONG")
+          [ -n "$IN_START" ] && args+=(--start "$IN_START")
+          [ -n "$IN_SECONDS" ] && args+=(--seconds "$IN_SECONDS")
+          python make_reel.py "${args[@]}"
+
+      - name: Upload videos to Cloudflare
+        if: always()
+        run: python cloud_sync.py push
+
+      - name: Keep a backup copy on GitHub (7 days)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reels-${{ github.run_number }}
+          path: |
+            reels_bot/output/*.mp4
+            reels_bot/output/*.txt
+            reels_bot/output/*.jpg
+            reels_bot/bot.log
+          retention-days: 7
+          if-no-files-found: ignore

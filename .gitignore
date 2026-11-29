@@ -1,0 +1,13 @@
+# müzikler ve videolar Cloudflare R2'de durur, git'e girmez
+reels_bot/music/*
+!reels_bot/music/.gitkeep
+reels_bot/output/
+reels_bot/previews/
+reels_bot/.pushed
+reels_bot/queue.txt
+*.log
+__pycache__/
+*.pyc
+worker/node_modules/
+worker/.wrangler/
+.dev.vars
