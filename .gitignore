@@ -11,3 +11,4 @@ __pycache__/
 worker/node_modules/
 worker/.wrangler/
 .dev.vars
+secrets.local.txt
