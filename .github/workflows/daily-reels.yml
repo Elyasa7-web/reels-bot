@@ -19,6 +19,9 @@ on:
         description: "Süre sn (boş = 45-60 rastgele)"
         default: ""
 
+permissions:
+  contents: write      # create releases with the videos
+
 concurrency:
   group: reels
   cancel-in-progress: false
@@ -63,19 +66,29 @@ jobs:
           [ -n "$IN_SECONDS" ] && args+=(--seconds "$IN_SECONDS")
           python make_reel.py "${args[@]}"
 
-      - name: Upload videos to Cloudflare
+      - name: Publish videos to GitHub Releases (phone panel reads them)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          for f in output/*.mp4; do
+            base=$(basename "$f" .mp4)
+            assets=("$f"); [ -f "output/$base.jpg" ] && assets+=("output/$base.jpg")
+            notes="output/$base.txt"; [ -f "$notes" ] || echo "$base" > "$notes"
+            gh release create "v-$base" "${assets[@]}" --title "$base" --notes-file "$notes"
+            echo "published $base"
+          done
+
+      - name: Save queue + history to Cloudflare
         if: always()
         run: python cloud_sync.py push
 
-      - name: Keep a backup copy on GitHub (7 days)
+      - name: Keep the render log (7 days)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: reels-${{ github.run_number }}
-          path: |
-            reels_bot/output/*.mp4
-            reels_bot/output/*.txt
-            reels_bot/output/*.jpg
-            reels_bot/bot.log
+          name: log-${{ github.run_number }}
+          path: reels_bot/bot.log
           retention-days: 7
           if-no-files-found: ignore

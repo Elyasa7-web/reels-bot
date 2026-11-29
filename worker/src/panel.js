@@ -51,7 +51,7 @@ progress{width:100%;height:8px;margin-top:8px}
   <section id="music" class="hide">
     <div class="card">
       <b>Şarkı yükle</b>
-      <div class="meta">mp3 / m4a / wav — telefondan da seçebilirsin. Dosya adı, videodaki şarkı adı olur.</div>
+      <div class="meta">mp3 / m4a / wav (en fazla 25 MB) — telefondan da seçebilirsin. Dosya adı, videodaki şarkı adı olur.</div>
       <div class="row"><input type="file" id="musicFile" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg" multiple></div>
       <progress id="upProg" class="hide" max="100" value="0"></progress>
     </div>
@@ -92,7 +92,7 @@ const $ = (s) => document.querySelector(s);
 const toast = (m) => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 3200); };
 const fmtSize = (b) => b > 1e6 ? (b / 1e6).toFixed(1) + " MB" : (b / 1e3).toFixed(0) + " KB";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const fileUrl = (key, dl) => "/api/file?key=" + encodeURIComponent(key) + (dl ? "&dl=1" : "");
+const assetUrl = (id, dl) => "/api/asset?id=" + encodeURIComponent(id) + (dl ? "&dl=1" : "");
 
 async function api(path, opts = {}) {
   const res = await fetch("/api/" + path, { credentials: "same-origin", ...opts });
@@ -119,16 +119,17 @@ function openTab(name) {
 document.querySelectorAll("#tabs button").forEach((b) => b.onclick = () => openTab(b.dataset.tab));
 
 async function loadVideos() {
-  const { videos } = await api("videos");
+  const { videos, error } = await api("videos");
   const box = $("#videos");
+  if (error) { box.innerHTML = '<div class="empty">' + esc(error) + "</div>"; return; }
   if (!videos.length) { box.innerHTML = '<div class="empty">Henüz video yok. Her sabah 08:00\\'de 2 video gelir.</div>'; return; }
   box.innerHTML = videos.map((v, i) => \`
     <div class="card">
-      <video controls playsinline preload="none" \${v.jpg ? 'poster="' + fileUrl(v.jpg.key) + '"' : ""} src="\${fileUrl(v.mp4.key)}"></video>
-      <div class="meta">\${esc(v.id)} · \${fmtSize(v.mp4.size)}</div>
+      <video controls playsinline preload="none" \${v.jpg ? 'poster="' + assetUrl(v.jpg.id) + '"' : ""} src="\${assetUrl(v.mp4.id)}"></video>
+      <div class="meta">\${esc(v.name)} · \${fmtSize(v.mp4.size)}</div>
       \${v.caption ? '<div class="cap">' + esc(v.caption) + "</div>" : ""}
       <div class="row">
-        <a class="btn primary" href="\${fileUrl(v.mp4.key, true)}" download>⬇️ İndir</a>
+        <a class="btn primary" href="\${assetUrl(v.mp4.id, true)}" download>⬇️ İndir</a>
         <button data-share="\${i}">📲 Kaydet / Paylaş</button>
       </div>
       <div class="row">
@@ -146,10 +147,10 @@ async function loadVideos() {
 
 // iOS/Android share sheet → "Videoyu Kaydet" puts it straight into the gallery.
 async function shareVideo(v, btn) {
-  const name = v.mp4.key.split("/").pop();
+  const name = v.mp4.name;
   try {
     btn.disabled = true; btn.textContent = "⏳ Hazırlanıyor…";
-    const blob = await (await fetch(fileUrl(v.mp4.key), { credentials: "same-origin" })).blob();
+    const blob = await (await fetch(assetUrl(v.mp4.id), { credentials: "same-origin" })).blob();
     const file = new File([blob], name, { type: "video/mp4" });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       await navigator.share({ files: [file], text: v.caption || "" });
@@ -164,7 +165,7 @@ async function shareVideo(v, btn) {
 async function loadMusic() {
   const { music } = await api("music");
   $("#musicList").innerHTML = music.length ? music.map((m) => {
-    const name = m.key.slice(6);
+    const name = m.name;
     return \`<div><span>🎵 \${esc(name)}<br><small class="meta">\${fmtSize(m.size)}</small></span><button class="danger" data-name="\${esc(name)}">Sil</button></div>\`;
   }).join("") : '<div class="empty">Henüz şarkı yok — yukarıdan yükle.</div>';
   $("#musicList").querySelectorAll("[data-name]").forEach((b) => b.onclick = async () => {

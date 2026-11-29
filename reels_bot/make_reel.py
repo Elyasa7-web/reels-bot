@@ -132,7 +132,7 @@ def _encode(cfg: dict, scene: Scene, theme: str, feats: dict, fx: dict, states: 
     w, h, fps = cfg["width"], cfg["height"], cfg["fps"]
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{w}x{h}", "-r", str(fps), "-i", "-", "-i", str(audio_file),
-           "-c:v", "libx264", "-preset", "medium", "-crf", str(cfg["crf"]), "-pix_fmt", "yuv420p",
+           "-c:v", "libx264", "-preset", "medium", "-crf", str(cfg["crf"]), "-maxrate", "14M", "-bufsize", "28M", "-pix_fmt", "yuv420p",
            "-c:a", "aac", "-b:a", "256k", "-shortest", "-movflags", "+faststart", str(video)]
     cpus = os.cpu_count() or 2
     # small machines (CI runners) use every core; big desktops keep 2 free and cap RAM use
