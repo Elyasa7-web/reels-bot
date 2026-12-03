@@ -19,6 +19,7 @@ from pathlib import Path
 
 import audio
 import audio_mix
+import footage
 import numpy as np
 import selection
 import render
@@ -83,11 +84,18 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     _build_soundtrack(cfg, track, start, seconds, speed, states, int(play_s * fps), mix_wav)
     video = base.with_suffix(".mp4")
     fx = {"bloom_strength": cfg["bloom_strength"] * random.uniform(0.75, 1.25),
-          "bloom_radius": cfg["bloom_radius"] * random.uniform(0.8, 1.3)}
+          "bloom_radius": cfg["bloom_radius"] * random.uniform(0.8, 1.3),
+          "fps": fps, "footage_strength": cfg.get("footage_strength", 0.9)}
+    foot_file = base.with_suffix(".footage.npy")
+    if cfg.get("footage", True):
+        clips = footage.list_clips(ROOT / "broll")
+        fx["footage"] = footage.build(clips, seconds, cfg["width"], cfg["height"],
+                                      random.randrange(1 << 30), foot_file)["path"]
     try:
         _encode(cfg, scene, theme, feats, fx, states, mix_wav, video, base.with_suffix(".jpg"))
     finally:
         mix_wav.unlink(missing_ok=True)
+        foot_file.unlink(missing_ok=True)
 
     if pick.from_queue_line:
         selection.consume_queue_line(ROOT / "queue.txt", pick.from_queue_line)
@@ -132,7 +140,7 @@ def _encode(cfg: dict, scene: Scene, theme: str, feats: dict, fx: dict, states: 
     w, h, fps = cfg["width"], cfg["height"], cfg["fps"]
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{w}x{h}", "-r", str(fps), "-i", "-", "-i", str(audio_file),
-           "-c:v", "libx264", "-preset", "medium", "-crf", str(cfg["crf"]), "-maxrate", "14M", "-bufsize", "28M", "-pix_fmt", "yuv420p",
+           "-c:v", "libx264", "-preset", "medium", "-crf", str(cfg["crf"]), "-maxrate", "20M", "-bufsize", "40M", "-pix_fmt", "yuv420p",
            "-c:a", "aac", "-b:a", "256k", "-shortest", "-movflags", "+faststart", str(video)]
     cpus = os.cpu_count() or 2
     # small machines (CI runners) use every core; big desktops keep 2 free and cap RAM use

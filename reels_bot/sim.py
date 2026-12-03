@@ -140,14 +140,16 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
     removed_f = 0.0
     w_idx, escaping, aimed = 0, False, False
     esc_rate, esc_target, done_rings = 0.0, 0, 0
+    esc_elapsed = 0.0
     trail: list[tuple] = []
     particles: list[list] = []
     flash, openness = 0.0, 0.0
     states: list[FrameState] = []
 
     def start_escape(f: int, win: Window) -> None:
-        nonlocal escaping, esc_target, esc_rate, flash
+        nonlocal escaping, esc_target, esc_rate, flash, esc_elapsed
         escaping = True
+        esc_elapsed = 0.0
         esc_target = done_rings + win.rings
         esc_rate = win.rings / max(int(0.6 * fps), win.end - f - 1) * fps
         flash = 1.0
@@ -166,10 +168,15 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
             removed_f = min(esc_target, removed_f + esc_rate * dt)
             k = int(removed_f)
             g = gap(k, t)
-            wob = scene.inner_r + 1.5 + 1.5 * math.sin(t * 40)   # in the border ring's gap
+            # ball flies out into the tunnel (like the reference), easing out at the start
+            # and back to the wall just before the tunnel ends, so it never teleports
+            esc_elapsed += dt
+            left = (esc_target - removed_f) / max(esc_rate, 1e-6)
+            out_r = min(62.0, esc_elapsed * 520.0, left * 520.0) + 8.0 * math.sin(t * 5.0) * min(1.0, esc_elapsed * 4)
+            wob = wall + max(0.0, out_r)
             pos = [math.cos(g) * wob, math.sin(g) * wob]
             for _ in range(min(4, 2 * (k - removed_prev))):
-                _spawn(particles, rnd, g, scene.inner_r, 1)
+                _spawn(particles, rnd, g, math.hypot(*pos), 1)
             if k > removed_prev:
                 flash = max(flash, 0.55)
             if removed_f >= esc_target:          # tunnel ends → bounce back inside

@@ -67,24 +67,24 @@ function audioType(name) {
 }
 
 // ------------------------------------------------------------------ music (KV)
-async function listMusic(env) {
+async function listMusic(env, prefix = "music:") {
   const out = [];
   let cursor;
   do {
-    const page = await env.KV.list({ prefix: "music:", cursor });
-    out.push(...page.keys.map((k) => ({ name: k.name.slice(6), size: k.metadata?.size || 0, uploaded: k.metadata?.uploaded })));
+    const page = await env.KV.list({ prefix, cursor });
+    out.push(...page.keys.map((k) => ({ name: k.name.slice(prefix.length), size: k.metadata?.size || 0, uploaded: k.metadata?.uploaded })));
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
   return out;
 }
 
-async function putMusic(env, name, request) {
+async function putMusic(env, name, request, prefix = "music:") {
   const len = Number(request.headers.get("content-length") || 0);
-  if (len > KV_MAX) return json({ error: "Şarkı 25 MB'tan büyük olamaz" }, 413);
+  if (len > KV_MAX) return json({ error: "Dosya 25 MB'tan büyük olamaz" }, 413);
   const buf = await request.arrayBuffer();
-  if (buf.byteLength > KV_MAX) return json({ error: "Şarkı 25 MB'tan büyük olamaz" }, 413);
+  if (buf.byteLength > KV_MAX) return json({ error: "Dosya 25 MB'tan büyük olamaz" }, 413);
   if (!buf.byteLength) return json({ error: "Boş dosya" }, 400);
-  await env.KV.put(`music:${name}`, buf, { metadata: { size: buf.byteLength, uploaded: new Date().toISOString() } });
+  await env.KV.put(`${prefix}${name}`, buf, { metadata: { size: buf.byteLength, uploaded: new Date().toISOString() } });
   return json({ ok: true });
 }
 
@@ -184,6 +184,12 @@ async function botApi(request, env, url) {
   const p = url.searchParams;
 
   if (action === "music" && request.method === "GET") return json({ music: await listMusic(env) });
+  if (action === "broll" && request.method === "GET") return json({ broll: await listMusic(env, "broll:") });
+  if (action === "broll-file" && request.method === "GET") {
+    const name = safeName(p.get("name"));
+    const buf = name && (await env.KV.get(`broll:${name}`, "arrayBuffer"));
+    return buf ? new Response(buf, { headers: { "content-type": "video/mp4" } }) : json({ error: "not found" }, 404);
+  }
   if (action === "music-file" && request.method === "GET") {
     const name = safeName(p.get("name"));
     const buf = name && (await env.KV.get(`music:${name}`, "arrayBuffer"));
@@ -301,6 +307,18 @@ async function panelApi(request, env, url) {
     return json({ ok: true });
   }
   if (path === "music" && method === "GET") return json({ music: await listMusic(env) });
+  if (path === "broll" && method === "GET") return json({ broll: await listMusic(env, "broll:") });
+  if (path === "broll" && method === "PUT") {
+    const name = safeName(p.get("name"));
+    if (!name || !/\.(mp4|mov|webm|m4v|mkv)$/i.test(name)) return json({ error: "Desteklenmeyen video" }, 400);
+    return putMusic(env, name, request, "broll:");
+  }
+  if (path === "broll" && method === "DELETE") {
+    const name = safeName(p.get("name"));
+    if (!name) return json({ error: "bad name" }, 400);
+    await env.KV.delete(`broll:${name}`);
+    return json({ ok: true });
+  }
   if (path === "music" && method === "PUT") {
     const name = safeName(p.get("name"));
     if (!name || !/\.(mp3|m4a|wav|flac|ogg|opus|aac)$/i.test(name)) return json({ error: "Desteklenmeyen dosya" }, 400);

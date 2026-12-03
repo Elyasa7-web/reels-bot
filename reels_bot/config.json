@@ -12,7 +12,7 @@
   "speedup_probability": 0.5,
   "speedup_factor": 1.18,
   "workers": 0,
-  "crf": 17,
+  "crf": 16,
   "music_dir": "music",
   "output_dir": "output",
   "history_file": "output/history.json",
@@ -28,13 +28,15 @@
   ],
   "hashtags": "#satisfying #oddlysatisfying #ballsimulation #ringescape #fyp #viral #reels",
   "reactive_audio": true,
-  "muffle_cutoff_hz": 700,
-  "muffle_gain_db": -10.0,
+  "muffle_cutoff_hz": 1000,
+  "muffle_gain_db": -5.0,
   "open_gain_db": 0.0,
   "open_air_boost": 0.0,
   "loudness_db": -13.0,
   "bloom_strength": 0.55,
   "bloom_radius": 6,
   "break_rate_min": 60,
-  "break_rate_max": 110
+  "break_rate_max": 110,
+  "footage": true,
+  "footage_strength": 0.9
 }

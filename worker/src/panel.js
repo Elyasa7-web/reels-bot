@@ -65,6 +65,13 @@ progress{width:100%;height:8px;margin-top:8px}
     </div>
     <div class="card"><b>Şarkılar</b><div id="musicList" class="list"></div></div>
     <div class="card">
+      <b>🎞 Arka plan videoları (isteğe bağlı)</b>
+      <div class="meta">Top halkaları kırarken halkaların içinde bu videolar oynar (her 3-5 sn'de bir değişir). Kısa klipler yükle (en fazla 25 MB; çiçek, deniz, şehir, gökyüzü…). Hiç yoksa bot kendi akışkan dokusunu kullanır.</div>
+      <div class="row"><input type="file" id="brollFile" accept="video/*" multiple></div>
+      <progress id="brollProg" class="hide" max="100" value="0"></progress>
+      <div id="brollList" class="list"></div>
+    </div>
+    <div class="card">
       <b>Şarkı başlangıç noktaları (cues.json)</b>
       <div class="meta">Örnek: {"sarki.mp3": "1:05"} — otomatik videolarda o şarkı bu saniyeden başlar.</div>
       <textarea id="cues" spellcheck="false"></textarea>
@@ -197,6 +204,12 @@ async function loadMusic() {
     await api("music?name=" + encodeURIComponent(b.dataset.name), { method: "DELETE" }); loadMusic();
   });
   $("#cues").value = (await api("cues")) || "{\\n}";
+  const { broll } = await api("broll");
+  $("#brollList").innerHTML = broll.length ? broll.map((m) => \`<div><span>🎞 \${esc(m.name)}<br><small class="meta">\${fmtSize(m.size)}</small></span><button class="danger" data-bname="\${esc(m.name)}">Sil</button></div>\`).join("") : '<div class="empty">Video yok — bot kendi dokusunu kullanır.</div>';
+  $("#brollList").querySelectorAll("[data-bname]").forEach((b) => b.onclick = async () => {
+    if (!confirm(b.dataset.bname + " silinsin mi?")) return;
+    await api("broll?name=" + encodeURIComponent(b.dataset.bname), { method: "DELETE" }); loadMusic();
+  });
 }
 $("#musicFile").onchange = async (e) => {
   const files = [...e.target.files]; const prog = $("#upProg");
@@ -204,6 +217,17 @@ $("#musicFile").onchange = async (e) => {
   for (const [i, f] of files.entries()) {
     prog.value = (i / files.length) * 100;
     try { await api("music?name=" + encodeURIComponent(f.name), { method: "PUT", body: f }); toast("Yüklendi: " + f.name); }
+    catch (err) { toast(f.name + ": " + err.message); }
+  }
+  prog.classList.add("hide"); e.target.value = ""; loadMusic();
+};
+$("#brollFile").onchange = async (e) => {
+  const files = [...e.target.files]; const prog = $("#brollProg");
+  prog.classList.remove("hide");
+  for (const [i, f] of files.entries()) {
+    prog.value = (i / files.length) * 100;
+    if (f.size > 25 * 1024 * 1024) { toast(f.name + ": 25 MB'tan büyük"); continue; }
+    try { await api("broll?name=" + encodeURIComponent(f.name), { method: "PUT", body: f }); toast("Yüklendi: " + f.name); }
     catch (err) { toast(f.name + ": " + err.message); }
   }
   prog.classList.add("hide"); e.target.value = ""; loadMusic();

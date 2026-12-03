@@ -65,6 +65,17 @@ def pull() -> None:
         if data:
             (music_dir / name).write_bytes(data)
     print(f"pulled {len(listing)} music files")
+    broll_dir = ROOT / "broll"
+    broll_dir.mkdir(exist_ok=True)
+    clips = json.loads(_api("GET", "/api/bot/broll") or b'{"broll": []}')["broll"]
+    for item in clips:
+        name = item["name"]
+        if "/" in name or "\\" in name or name.startswith("."):
+            continue
+        data = _api("GET", "/api/bot/broll-file", {"name": name})
+        if data:
+            (broll_dir / name).write_bytes(data)
+    print(f"pulled {len(clips)} b-roll clips")
     for name, path in STATE.items():
         data = _api("GET", "/api/bot/state", {"name": name})
         if data is not None:

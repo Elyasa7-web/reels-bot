@@ -47,7 +47,17 @@ def init_worker(w: int, h: int, scene: Scene, theme_name: str, audio: dict, fx: 
         vignette=vig.astype(np.float32)[..., None],
         core_sparkle=(np.random.default_rng(scene.seed).random((h, w)) > 0.9975) & (r < scene.inner_r - 8),
         cols=[np.array(th[x], np.float32) / 255 for x in "abc"],
+        footage=np.load(fx["footage"], mmap_mode="r") if fx.get("footage") else None,
+        dust=_make_dust(scene.seed),
     )
+
+
+def _make_dust(seed: int, n: int = 2600) -> dict:
+    """Sparkle ring that orbits just outside the core border while escaping."""
+    rng = np.random.default_rng(seed + 7)
+    return {"ang": rng.uniform(0, 2 * math.pi, n), "off": rng.gamma(1.6, 11.0, n) + 3,
+            "spd": rng.normal(0.35, 0.25, n), "tw": rng.uniform(0, 2 * math.pi, n),
+            "size": rng.choice([1, 1, 1, 2], n)}
 
 
 def _load_font(size: int) -> ImageFont.FreeTypeFont:
@@ -68,7 +78,8 @@ def render_frame(args: tuple[int, FrameState]) -> bytes:
         buf = _draw_outro(j, st)
         text = None
     else:
-        buf = _draw_rings(st, env, beat)
+        buf = _draw_rings(st, env, beat, idx)
+        _draw_dust(buf, st, beat)
         buf = np.maximum(buf, _draw_sprites(st))
         text = str(max(0, _G["scene"].rings - st.removed))
     buf = _post(buf, beat)
@@ -79,7 +90,22 @@ def render_frame(args: tuple[int, FrameState]) -> bytes:
     return img.tobytes()
 
 
-def _draw_rings(st: FrameState, env: float, beat: float) -> np.ndarray:
+def _footage_lum(idx: int) -> np.ndarray | None:
+    """Current footage frame (0..1), upsampled to full size, or None."""
+    fm = _G["footage"]
+    if fm is None:
+        return None
+    fps = _G["fx"].get("fps", 60)
+    i = min(int(idx * 30 / fps), fm.shape[0] - 1)
+    small = np.asarray(fm[i], np.float32) * np.float32(1 / 255)
+    big = np.repeat(np.repeat(small, 2, axis=0), 2, axis=1)
+    h, w = _G["h"], _G["w"]
+    if big.shape != (h, w):
+        big = np.pad(big, ((0, max(0, h - big.shape[0])), (0, max(0, w - big.shape[1]))), mode="edge")[:h, :w]
+    return big
+
+
+def _draw_rings(st: FrameState, env: float, beat: float, idx: int = 0) -> np.ndarray:
     """Ring k sits at radius inner_r + (k - s_disp) * spacing. The innermost living
     ring (k == removed) is the bright border of the core and has a gap too — the
     ball breaks out through it."""
@@ -91,7 +117,7 @@ def _draw_rings(st: FrameState, env: float, beat: float) -> np.ndarray:
     k = kf.astype(np.int32)
     dist = (u - kf) * sp                                   # px from ring centre line
     is_border = k == st.removed
-    width = np.where(is_border, np.float32(2.3), np.float32(1.45))
+    width = np.where(is_border, np.float32(3.2), np.float32(1.45))
     line = np.exp(-(dist / width) ** 2)
     gap_c = np.float32(st.rot) + g["offs"][np.clip(k, 0, len(g["offs"]) - 1)]
     diff = np.abs(np.mod(theta - gap_c + np.float32(math.pi), np.float32(2 * math.pi)) - np.float32(math.pi))
@@ -102,11 +128,23 @@ def _draw_rings(st: FrameState, env: float, beat: float) -> np.ndarray:
     m = 0.5 + 0.5 * np.sin(kf * np.float32(0.06) + np.float32(st.t * 0.8))
     a, b, c = g["cols"]
     col = a * (1 - m[..., None]) + b * m[..., None]
-    col = np.where(is_border[..., None], c * 0.35 + 0.65, col)  # border ring: near white
 
     bright = np.float32(0.72 + 0.18 * env + 0.25 * beat + 0.15 * st.hit_flash) * g["falloff"]
-    bright = np.where(is_border, np.float32(1.15 + 0.3 * beat + 0.3 * st.hit_flash), bright)
+    # slow "breathing" dark bands travelling outward (strongest while trapped)
+    band = 0.5 + 0.5 * np.sin(r * np.float32(0.0105) - np.float32(st.t * 1.7))
+    bright = bright * (np.float32(1.0) - np.float32(0.6 * (1 - 0.5 * st.open)) * band)
+    # footage plays through the ring lines while escaping
+    lum = _footage_lum(idx)
+    f_mix = np.float32(g["fx"].get("footage_strength", 0.9) * st.open)
+    if lum is not None and f_mix > 0.01:
+        bright = bright * ((1 - f_mix) + f_mix * (0.05 + 1.6 * lum))
+        col = col * (1 - 0.55 * f_mix) + np.float32(0.55 * f_mix)       # lean toward neutral gray
+    bright = np.where(is_border, np.float32(1.35 + 0.3 * beat + 0.3 * st.hit_flash), bright)
+    col = np.where(is_border[..., None], c * 0.2 + 0.8, col)        # border ring: near white
     out = col * (line * bright * vis)[..., None]
+    if lum is not None and f_mix > 0.01:
+        # the picture also glows faintly between the lines, like the reference
+        out += (np.float32(0.28) * f_mix * lum * lum * vis)[..., None]
     halo = np.float32(th["glow"] * 0.35 * (0.4 + 0.6 * env + 0.4 * beat)) * g["glow_base"]
     out += col * (halo * alive)[..., None]
 
@@ -116,6 +154,25 @@ def _draw_rings(st: FrameState, env: float, beat: float) -> np.ndarray:
     out[inside] = np.array(th["core"], np.float32) / 255
     out[inside & g["core_sparkle"]] += np.float32((0.1 + 0.9 * st.open) * (0.6 + 0.4 * beat))
     return out
+
+
+def _draw_dust(buf: np.ndarray, st: FrameState, beat: float) -> None:
+    """Twinkling dust orbiting just outside the border ring (fades in while escaping)."""
+    strength = 0.25 + 0.75 * st.open
+    d, g, sc = _G["dust"], _G, _G["scene"]
+    r_border = sc.inner_r + (st.removed - st.s_disp) * sc.spacing
+    ang = d["ang"] + d["spd"] * st.t
+    rad = r_border + 3 + d["off"] * (0.6 + 0.4 * st.open)
+    x = (g["cx"] + np.cos(ang) * rad).astype(np.int32)
+    y = (g["cy"] + np.sin(ang) * rad).astype(np.int32)
+    tw = (0.45 + 0.55 * np.sin(d["tw"] + st.t * 6.0) ** 2) * strength * (0.8 + 0.4 * beat)
+    ok = (x >= 1) & (x < g["w"] - 2) & (y >= 1) & (y < g["h"] - 2)
+    x, y, tw, size = x[ok], y[ok], tw[ok].astype(np.float32), d["size"][ok]
+    val = np.stack([tw, tw, tw], axis=1) * np.float32(1.15)
+    np.maximum.at(buf, (y, x), val)
+    big = size > 1
+    for dy, dx in ((0, 1), (1, 0), (1, 1)):
+        np.maximum.at(buf, (y[big] + dy, x[big] + dx), val[big] * 0.8)
 
 
 def _hue_rgb(h: float, v: float = 1.0, s: float = 0.8) -> tuple:
@@ -143,6 +200,13 @@ def _draw_sprites(st: FrameState) -> np.ndarray:
     bx, by = st.ball
     for rad, col in ((sc.ball_r, _hue_rgb(st.hue)), (sc.ball_r * 0.5, (255, 255, 255))):
         d.ellipse((cx + bx - rad, cy + by - rad, cx + bx + rad, cy + by + rad), fill=col)
+    # four-point star sparkle on the ball (spins, grows while escaping)
+    spike = sc.ball_r * (1.8 + 1.4 * st.open)
+    rot = st.t * 2.0
+    for k in range(4):
+        a = rot + k * math.pi / 2
+        d.line((cx + bx, cy + by, cx + bx + math.cos(a) * spike, cy + by + math.sin(a) * spike),
+               fill=_hue_rgb(st.hue, 0.9, 0.35), width=2)
     return np.asarray(img, np.float32) / 255
 
 
