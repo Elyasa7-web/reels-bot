@@ -41,9 +41,17 @@ progress{width:100%;height:8px;margin-top:8px}
 </header>
 <main>
   <section id="login" class="card hide">
-    <label for="pw">Panel şifresi</label>
+    <div id="firstTime" class="meta hide">👋 İlk kurulum: bu panel için bir şifre belirle (en az 6 karakter). Sonraki girişlerde bu şifreyi kullanacaksın.</div>
+    <label for="pw" id="pwLabel">Panel şifresi</label>
     <input id="pw" type="password" autocomplete="current-password">
     <div class="row"><button class="primary" id="loginBtn">Giriş</button></div>
+  </section>
+
+  <section id="ghSetup" class="card hide">
+    <b>🔗 GitHub bağlantısı (bir kez)</b>
+    <div class="meta">Videoları görmek ve üretimi başlatmak için GitHub token'ını buraya yapıştır. Token'ı oluşturduğun sayfada <b>Copy</b> simgesine bas, sonra bu kutuya yapıştır.</div>
+    <input id="ghToken" type="password" placeholder="github_pat_..." autocomplete="off">
+    <div class="row"><button class="primary" id="ghSave">Kaydet</button></div>
   </section>
 
   <section id="videos" class="hide"></section>
@@ -103,10 +111,17 @@ async function api(path, opts = {}) {
   return data;
 }
 
-function showLogin() { $("#login").classList.remove("hide"); $("#tabs").classList.add("hide"); document.querySelectorAll("main>section:not(#login)").forEach((s) => s.classList.add("hide")); }
+let firstTime = false;
+async function showLogin() {
+  try { firstTime = !(await (await fetch("/api/setup/status")).json()).passwordSet; } catch {}
+  $("#firstTime").classList.toggle("hide", !firstTime);
+  $("#pwLabel").textContent = firstTime ? "Yeni şifre" : "Panel şifresi";
+  $("#loginBtn").textContent = firstTime ? "Şifreyi belirle" : "Giriş";
+  $("#pw").autocomplete = firstTime ? "new-password" : "current-password";
+  $("#login").classList.remove("hide"); $("#tabs").classList.add("hide"); document.querySelectorAll("main>section:not(#login)").forEach((s) => s.classList.add("hide")); }
 $("#loginBtn").onclick = async () => {
-  const res = await fetch("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: $("#pw").value }) });
-  if (!res.ok) return toast("Şifre yanlış");
+  const res = await fetch(firstTime ? "/api/setup/password" : "/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: $("#pw").value }) });
+  if (!res.ok) return toast((await res.json().catch(() => ({}))).error || "Şifre yanlış");
   $("#login").classList.add("hide"); $("#pw").value = ""; start();
 };
 $("#pw").addEventListener("keydown", (e) => e.key === "Enter" && $("#loginBtn").click());
@@ -119,8 +134,10 @@ function openTab(name) {
 document.querySelectorAll("#tabs button").forEach((b) => b.onclick = () => openTab(b.dataset.tab));
 
 async function loadVideos() {
-  const { videos, error } = await api("videos");
+  const { videos, error, needsGithub } = await api("videos");
   const box = $("#videos");
+  $("#ghSetup").classList.toggle("hide", !needsGithub);
+  if (needsGithub) { box.innerHTML = '<div class="empty">GitHub bağlantısı kurulunca videolar burada görünecek.</div>'; return; }
   if (error) { box.innerHTML = '<div class="empty">' + esc(error) + "</div>"; return; }
   if (!videos.length) { box.innerHTML = '<div class="empty">Henüz video yok. Her sabah 08:00\\'de 2 video gelir.</div>'; return; }
   box.innerHTML = videos.map((v, i) => \`
@@ -162,6 +179,13 @@ async function shareVideo(v, btn) {
   finally { btn.disabled = false; btn.textContent = "📲 Kaydet / Paylaş"; }
 }
 
+$("#ghSave").onclick = async () => {
+  try {
+    await api("github-token", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: $("#ghToken").value.trim() }) });
+    $("#ghToken").value = ""; toast("GitHub bağlandı ✅"); loadVideos();
+  } catch (e) { toast(e.message); }
+};
+
 async function loadMusic() {
   const { music } = await api("music");
   $("#musicList").innerHTML = music.length ? music.map((m) => {
@@ -192,7 +216,7 @@ $("#saveQueue").onclick = async () => { await api("queue", { method: "PUT", body
 async function loadRuns() {
   const { runs, disabled, error } = await api("runs");
   const icon = (r) => r.status !== "completed" ? "⏳" : r.conclusion === "success" ? "✅" : "❌";
-  $("#runs").innerHTML = disabled ? '<div class="empty">GITHUB_TOKEN ayarlanmamış.</div>'
+  $("#runs").innerHTML = disabled ? '<div class="empty">Önce Videolar sekmesinden GitHub bağlantısını kur.</div>'
     : error ? '<div class="empty">' + esc(error) + "</div>"
     : runs.map((r) => \`<div><span>\${icon(r)} \${new Date(r.created).toLocaleString("tr-TR")}<br><small class="meta">\${esc(r.event === "workflow_dispatch" ? "tetiklendi" : r.event)} · \${esc(r.conclusion || r.status)}</small></span><a class="btn" href="\${esc(r.url)}" target="_blank" rel="noopener">Detay</a></div>\`).join("") || '<div class="empty">Henüz çalışma yok.</div>';
 }

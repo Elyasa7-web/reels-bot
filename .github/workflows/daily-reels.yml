@@ -21,6 +21,7 @@ on:
 
 permissions:
   contents: write      # create releases with the videos
+  id-token: write      # GitHub OIDC token → authenticates to the Cloudflare Worker
 
 concurrency:
   group: reels
@@ -32,7 +33,6 @@ jobs:
     timeout-minutes: 180
     env:
       WORKER_URL: ${{ vars.WORKER_URL }}
-      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
       IN_COUNT: ${{ github.event.inputs.count || '2' }}
       IN_SONG: ${{ github.event.inputs.song }}
       IN_START: ${{ github.event.inputs.start }}

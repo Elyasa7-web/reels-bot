@@ -37,13 +37,10 @@ Panel adresini (`https://reels-bot.<hesap>.workers.dev`) telefonda aç → şifr
 **📋 Açıklamayı kopyala** ile hazır açıklama + hashtag'leri al. İpucu: tarayıcıda "Ana ekrana ekle" → uygulama gibi açılır.
 
 ## Kurulum (bir kez)
-Worker (`https://reels-bot.elyasakapucu75.workers.dev`), KV, `WORKER_URL` değişkeni ve cron-job.org görevi hazır. Kalan:
-1. **GitHub token:** https://github.com/settings/personal-access-tokens/new → *Repository access: Only select → reels-bot* →
-   *Permissions: Actions = Read and write, Contents = Read and write* → *Generate* → kopyala.
-2. **Kurulum betiği:** `powershell -ExecutionPolicy Bypass -File setup_secrets.ps1`
-   → panel şifreni ve token'ı sorar, Worker'a kaydeder; sonra panoya kopyaladığı değerleri:
-   - GitHub → Settings → Secrets → Actions → **New secret** `BOT_TOKEN`
-   - cron-job.org → görev → **Edit → Advanced → Headers**: `Authorization` = panodaki değer
-3. Panelden bir şarkı yükle ve **▶️ Üret** ile ilk videoyu dene.
+Worker, KV, `WORKER_URL`, cron-job.org görevi hazır. Elle girilecek gizli anahtar **yok**:
+GitHub Actions Worker'a GitHub OIDC ile bağlanır; cron sadece 08:00–08:20 arası ve günde 1 kez kabul edilir.
+1. Paneli aç → **ilk girişte şifreni belirle**.
+2. GitHub token sayfasında **Generate** → token'ı kopyala → panelde **GitHub bağlantısı** kutusuna yapıştır → Kaydet.
+3. **▶️ Üret** ile ilk videoyu dene.
 
 Elle tetikleme: Panel → **▶️ Üret** veya GitHub → Actions → *Daily reels* → *Run workflow*.

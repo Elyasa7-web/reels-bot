@@ -4,7 +4,8 @@
     python cloud_sync.py push   # queue.txt, history.json → KV
 
 Videos are published to GitHub Releases by the workflow, not here.
-Needs env: WORKER_URL (https://...workers.dev), BOT_TOKEN (shared secret).
+Needs env WORKER_URL. Auth: inside GitHub Actions a fresh GitHub OIDC token is
+requested for every call (no shared secret); locally BOT_TOKEN can be used.
 Only the Python standard library is used.
 """
 import json
@@ -24,12 +25,23 @@ STATE = {
 PUSH_BACK = ("queue", "history")   # cues are only edited in the panel
 
 
+def _auth_token() -> str:
+    """GitHub Actions OIDC token (audience reels-bot), or BOT_TOKEN for local runs."""
+    req_url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL")
+    if req_url:
+        req = urllib.request.Request(req_url + "&audience=reels-bot", headers={
+            "Authorization": f"bearer {os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']}"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read())["value"]
+    return os.environ["BOT_TOKEN"]
+
+
 def _api(method: str, path: str, params: dict | None = None, body: bytes | None = None) -> bytes | None:
     url = os.environ["WORKER_URL"].rstrip("/") + path
     if params:
         url += "?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, data=body, method=method, headers={
-        "Authorization": f"Bearer {os.environ['BOT_TOKEN']}",
+        "Authorization": f"Bearer {_auth_token()}",
         "User-Agent": "reels-bot-ci",
     })
     try:

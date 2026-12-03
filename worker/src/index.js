@@ -3,8 +3,8 @@
 //  - Videos → GitHub Releases of the private repo (uploaded by GitHub Actions)
 //  - /            mobile panel (watch / download / save videos, music upload, queue, run now)
 //  - /api/*       panel API (cookie session, PANEL_PASSWORD)
-//  - /api/bot/*   GitHub Actions API (Bearer BOT_TOKEN)
-//  - /api/cron/run cron-job.org trigger (Bearer CRON_TOKEN)
+//  - /api/bot/*   GitHub Actions API (GitHub OIDC token — no shared secret)
+//  - /api/cron/run cron-job.org trigger (08:00-08:20 window, once per day)
 import { PANEL_HTML } from "./panel.js";
 
 const SESSION_DAYS = 30;
@@ -22,6 +22,10 @@ export default {
       if (url.pathname.startsWith("/api/bot/")) return await botApi(request, env, url);
       if (url.pathname === "/api/cron/run") return await cronRun(request, env);
       if (url.pathname === "/api/login") return await login(request, env);
+      if (url.pathname === "/api/setup/password") return await setPassword(request, env);
+      if (url.pathname === "/api/setup/status") {
+        return json({ passwordSet: Boolean((await getAuth(env)) || env.PANEL_PASSWORD) });
+      }
       if (url.pathname.startsWith("/api/")) {
         if (!(await validSession(request, env))) return json({ error: "Giriş gerekli" }, 401);
         return await panelApi(request, env, url);
@@ -85,34 +89,97 @@ async function putMusic(env, name, request) {
 }
 
 // ------------------------------------------------------------------ auth
-async function login(request, env) {
-  if (request.method !== "POST") return json({ error: "POST" }, 405);
-  if (!env.PANEL_PASSWORD) return json({ error: "PANEL_PASSWORD ayarlanmamış" }, 500);
-  const { password } = await request.json().catch(() => ({}));
-  if (!timingSafeEqual(password, env.PANEL_PASSWORD)) {
-    await new Promise((r) => setTimeout(r, 800)); // slow down guessing
-    return json({ error: "Şifre yanlış" }, 401);
-  }
+async function pbkdf2(password, saltB64) {
+  const salt = Uint8Array.from(atob(saltB64), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 100000 }, key, 256);
+  return btoa(String.fromCharCode(...new Uint8Array(bits)));
+}
+
+async function getAuth(env) {
+  return (await env.KV.get("auth:password", "json")) || null;   // {salt, hash}
+}
+
+async function sessionSecret(env) {
+  const auth = await getAuth(env);
+  return auth ? auth.hash : env.PANEL_PASSWORD || null;
+}
+
+async function issueSession(env) {
+  const secret = await sessionSecret(env);
   const exp = Date.now() + SESSION_DAYS * 864e5;
-  const token = `${exp}.${await hmac(env.PANEL_PASSWORD, "session:" + exp)}`;
+  const token = `${exp}.${await hmac(secret, "session:" + exp)}`;
   return json({ ok: true }, 200, {
     "set-cookie": `session=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}`,
   });
 }
 
+async function login(request, env) {
+  if (request.method !== "POST") return json({ error: "POST" }, 405);
+  const { password } = await request.json().catch(() => ({}));
+  const auth = await getAuth(env);
+  const ok = auth
+    ? timingSafeEqual(await pbkdf2(password || "", auth.salt), auth.hash)
+    : env.PANEL_PASSWORD && timingSafeEqual(password, env.PANEL_PASSWORD);
+  if (!ok) {
+    await new Promise((r) => setTimeout(r, 800)); // slow down guessing
+    return json({ error: "Şifre yanlış" }, 401);
+  }
+  return issueSession(env);
+}
+
+// First visit only: the owner chooses the panel password (stored as a PBKDF2 hash).
+async function setPassword(request, env) {
+  if (request.method !== "POST") return json({ error: "POST" }, 405);
+  if ((await getAuth(env)) || env.PANEL_PASSWORD) return json({ error: "Şifre zaten belirlenmiş" }, 409);
+  const { password } = await request.json().catch(() => ({}));
+  if (!password || password.length < 6) return json({ error: "Şifre en az 6 karakter olmalı" }, 400);
+  const salt = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
+  await env.KV.put("auth:password", JSON.stringify({ salt, hash: await pbkdf2(password, salt) }));
+  return issueSession(env);
+}
+
 async function validSession(request, env) {
-  if (!env.PANEL_PASSWORD) return false;
+  const secret = await sessionSecret(env);
+  if (!secret) return false;
   const m = (request.headers.get("cookie") || "").match(/(?:^|;\s*)session=([^;]+)/);
   if (!m) return false;
   const [exp, sig] = m[1].split(".");
   if (!exp || !sig || Number(exp) < Date.now()) return false;
-  return timingSafeEqual(sig, await hmac(env.PANEL_PASSWORD, "session:" + exp));
+  return timingSafeEqual(sig, await hmac(secret, "session:" + exp));
+}
+
+// ------------------------------------------------------------------ GitHub Actions OIDC
+// The workflow proves who it is with a short-lived GitHub-signed JWT, so no shared
+// secret has to be copied anywhere.
+const OIDC_ISSUER = "https://token.actions.githubusercontent.com";
+const b64urlBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const b64urlJson = (s) => JSON.parse(new TextDecoder().decode(b64urlBytes(s)));
+
+async function verifyActionsOidc(token, env) {
+  const parts = (token || "").split(".");
+  if (parts.length !== 3) return false;
+  let header, claims;
+  try { header = b64urlJson(parts[0]); claims = b64urlJson(parts[1]); } catch { return false; }
+  if (header.alg !== "RS256" || claims.iss !== OIDC_ISSUER || claims.aud !== "reels-bot") return false;
+  if ((claims.repository || "").toLowerCase() !== env.GITHUB_REPO.toLowerCase()) return false;
+  if (!claims.exp || claims.exp * 1000 < Date.now()) return false;
+  const jwks = await (await fetch(`${OIDC_ISSUER}/.well-known/jwks`, { cf: { cacheTtl: 3600 } })).json();
+  const jwk = jwks.keys.find((k) => k.kid === header.kid);
+  if (!jwk) return false;
+  const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+  return crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64urlBytes(parts[2]), enc.encode(parts[0] + "." + parts[1]));
+}
+
+async function botAuthorized(request, env) {
+  const auth = request.headers.get("authorization") || "";
+  if (env.BOT_TOKEN && timingSafeEqual(auth, `Bearer ${env.BOT_TOKEN}`)) return true;  // optional / local dev
+  return auth.startsWith("Bearer ") && verifyActionsOidc(auth.slice(7), env);
 }
 
 // ------------------------------------------------------------------ bot API (GitHub Actions)
 async function botApi(request, env, url) {
-  const auth = request.headers.get("authorization") || "";
-  if (!env.BOT_TOKEN || !timingSafeEqual(auth, `Bearer ${env.BOT_TOKEN}`)) return json({ error: "unauthorized" }, 401);
+  if (!(await botAuthorized(request, env))) return json({ error: "unauthorized" }, 401);
   const action = url.pathname.slice("/api/bot/".length);
   const p = url.searchParams;
 
@@ -137,11 +204,16 @@ async function botApi(request, env, url) {
 }
 
 // ------------------------------------------------------------------ GitHub
+async function githubToken(env) {
+  return env.GITHUB_TOKEN || (await env.KV.get("auth:github_token"));
+}
+
 async function github(env, path, init = {}) {
+  const token = await githubToken(env);
   return fetch(`https://api.github.com/repos/${env.GITHUB_REPO}${path}`, {
     ...init,
     headers: {
-      authorization: `Bearer ${env.GITHUB_TOKEN}`,
+      authorization: `Bearer ${token}`,
       accept: "application/vnd.github+json",
       "user-agent": "reels-bot-worker",
       "x-github-api-version": "2022-11-28",
@@ -199,8 +271,18 @@ async function panelApi(request, env, url) {
   const method = request.method;
   const p = url.searchParams;
 
+  if (path === "github-token" && method === "POST") {
+    const { token } = await request.json().catch(() => ({}));
+    if (!token || token.length < 20 || token.length > 400) return json({ error: "Geçersiz token" }, 400);
+    const check = await fetch(`https://api.github.com/repos/${env.GITHUB_REPO}/actions/workflows`, {
+      headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "reels-bot-worker" },
+    });
+    if (!check.ok) return json({ error: `Token çalışmadı (GitHub ${check.status}). Repo ve izinleri kontrol et.` }, 400);
+    await env.KV.put("auth:github_token", token);
+    return json({ ok: true });
+  }
   if (path === "videos" && method === "GET") {
-    if (!env.GITHUB_TOKEN) return json({ videos: [], error: "GITHUB_TOKEN ayarlanmamış" });
+    if (!(await githubToken(env))) return json({ videos: [], needsGithub: true });
     return json({ videos: await listVideos(env) });
   }
   if (path === "asset" && method === "GET") {
@@ -247,16 +329,27 @@ async function panelApi(request, env, url) {
   return json({ error: "not found" }, 404);
 }
 
-// Called by cron-job.org every day at 08:00 (Europe/Istanbul) with header
-// "Authorization: Bearer <CRON_TOKEN>". Starts the daily run.
+// Called by cron-job.org every day at 08:00 (Europe/Istanbul). No secret needed:
+// it only works inside the daily window and only once per day, so a stray call
+// can never cause extra runs.
 async function cronRun(request, env) {
   const auth = request.headers.get("authorization") || "";
-  if (!env.CRON_TOKEN || !timingSafeEqual(auth, `Bearer ${env.CRON_TOKEN}`)) return json({ error: "unauthorized" }, 401);
+  const tokenOk = env.CRON_TOKEN && timingSafeEqual(auth, `Bearer ${env.CRON_TOKEN}`);
+  const now = new Date();
+  const istanbul = new Date(now.getTime() + 3 * 3600e3);          // Türkiye = UTC+3, no DST
+  const minutes = istanbul.getUTCHours() * 60 + istanbul.getUTCMinutes();
+  const start = Number(env.CRON_HOUR || 8) * 60;
+  if (!tokenOk && (minutes < start || minutes > start + 20)) {
+    return json({ ok: false, skipped: "outside 08:00-08:20 window" }, 200);
+  }
+  const dayKey = `cron:${istanbul.toISOString().slice(0, 10)}`;
+  if (await env.KV.get(dayKey)) return json({ ok: false, skipped: "already ran today" }, 200);
+  await env.KV.put(dayKey, now.toISOString(), { expirationTtl: 3 * 86400 });
   return dispatch(env, { count: env.DAILY_COUNT || "2" });
 }
 
 async function dispatch(env, body) {
-  if (!env.GITHUB_TOKEN) return json({ error: "GITHUB_TOKEN ayarlanmamış" }, 400);
+  if (!(await githubToken(env))) return json({ error: "Önce GitHub bağlantısını kur" }, 400);
   const inputs = {};
   for (const k of ["count", "song", "start", "seconds"]) {
     if (body[k] !== undefined && body[k] !== "") inputs[k] = String(body[k]).slice(0, 120);
@@ -271,7 +364,7 @@ async function dispatch(env, body) {
 }
 
 async function listRuns(env) {
-  if (!env.GITHUB_TOKEN) return json({ runs: [], disabled: true });
+  if (!(await githubToken(env))) return json({ runs: [], disabled: true });
   const res = await github(env, `/actions/workflows/${env.WORKFLOW_FILE}/runs?per_page=5`);
   if (!res.ok) return json({ runs: [], error: `GitHub: ${res.status}` });
   const data = await res.json();
