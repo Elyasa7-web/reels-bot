@@ -41,6 +41,9 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
 
     pick = selection.choose(cfg, ROOT, opts.song, opts.start)
     track = pick.track
+    if track.stat().st_size == 0 and os.environ.get("WORKER_URL"):
+        import cloud_sync
+        cloud_sync.fetch_music(track)             # only the chosen song is downloaded
     speed = _choose_speed(cfg, opts)
     seconds = opts.seconds or random.uniform(cfg["duration_min"], cfg["duration_max"])
     fps, outro = cfg["fps"], cfg["outro_seconds"]
@@ -112,6 +115,10 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     if pick.from_queue_line:
         selection.consume_queue_line(ROOT / "queue.txt", pick.from_queue_line)
     _write_caption(cfg, base.with_suffix(".txt"), track, speed, scene.rings)
+    if cfg.get("remove_used_songs", True) and os.environ.get("WORKER_URL"):
+        import cloud_sync
+        cloud_sync.remove_music(track.name)       # never pick this song again
+        track.unlink(missing_ok=True)
     _append_history(history, {"time": stamp, "track": track.name, "video": video.name,
                               "theme": theme, "rings": scene.rings, "speed": speed,
                               "song_start_s": round(start * speed, 2)})

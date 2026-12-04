@@ -20,7 +20,7 @@ def pick_track(music_dir: Path, history_file: Path, avoid_last: int) -> Path:
     tracks = list_tracks(music_dir)
     if not tracks:
         raise SystemExit(
-            f"'{music_dir}' klasöründe müzik yok. Şarkı dosyalarını (mp3/m4a/wav) buraya koy.")
+            "Müzik listesi boş! Panel → 🎵 Müzik → Şarkı yükle ile yeni şarkı ekle.")
     recent = []
     if history_file.exists():
         recent = [h["track"] for h in json.loads(history_file.read_text("utf-8"))][-avoid_last:]

@@ -75,7 +75,7 @@ def fetch(track_name: str, energy: float, dest: Path, rnd: random.Random, n_clip
             log.warning("pexels search failed for %r: %s", q, exc)
             continue
         if data.get("disabled"):
-            log.info("pexels: no API key set in the panel → procedural footage")
+            log.info("pexels: no API key set in the panel -> procedural footage")
             return []
         found += [dict(c, q=q) for c in data.get("clips", [])]
     rnd.shuffle(found)

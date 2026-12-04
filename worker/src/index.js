@@ -215,6 +215,12 @@ async function botApi(request, env, url) {
     const buf = name && (await env.KV.get(`broll:${name}`, "arrayBuffer"));
     return buf ? new Response(buf, { headers: { "content-type": "video/mp4" } }) : json({ error: "not found" }, 404);
   }
+  if (action === "music-file" && request.method === "DELETE") {
+    const name = safeName(p.get("name"));
+    if (!name) return json({ error: "bad name" }, 400);
+    await env.KV.delete(`music:${name}`);
+    return json({ ok: true });
+  }
   if (action === "music-file" && request.method === "GET") {
     const name = safeName(p.get("name"));
     const buf = name && (await env.KV.get(`music:${name}`, "arrayBuffer"));

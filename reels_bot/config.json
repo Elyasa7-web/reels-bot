@@ -48,5 +48,6 @@
     "HOW MANY RINGS CAN IT BREAK?",
     "DON'T BLINK",
     "THIS GETS CRAZY"
-  ]
+  ],
+  "remove_used_songs": true
 }

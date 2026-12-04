@@ -56,15 +56,15 @@ def _api(method: str, path: str, params: dict | None = None, body: bytes | None 
 def pull() -> None:
     music_dir = ROOT / "music"
     music_dir.mkdir(exist_ok=True)
+    # only the NAMES are pulled (empty placeholder files); the one song the bot
+    # picks is downloaded later with fetch_music() — much faster than all of them
     listing = json.loads(_api("GET", "/api/bot/music"))["music"]
     for item in listing:
         name = item["name"]
         if "/" in name or "\\" in name or name.startswith("."):
             continue
-        data = _api("GET", "/api/bot/music-file", {"name": name})
-        if data:
-            (music_dir / name).write_bytes(data)
-    print(f"pulled {len(listing)} music files")
+        (music_dir / name).touch()
+    print(f"listed {len(listing)} songs")
     broll_dir = ROOT / "broll"
     broll_dir.mkdir(exist_ok=True)
     clips = json.loads(_api("GET", "/api/bot/broll") or b'{"broll": []}')["broll"]
@@ -82,6 +82,20 @@ def pull() -> None:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
             print(f"pulled {name}")
+
+
+def fetch_music(path: Path) -> None:
+    """Download the real audio for a placeholder file picked by the bot."""
+    data = _api("GET", "/api/bot/music-file", {"name": path.name})
+    if not data:
+        raise SystemExit(f"Şarkı indirilemedi: {path.name}")
+    path.write_bytes(data)
+
+
+def remove_music(name: str) -> None:
+    """Take a used song off the list so it is never picked again."""
+    _api("DELETE", "/api/bot/music-file", {"name": name})
+    print(f"removed used song: {name}")
 
 
 def push() -> None:

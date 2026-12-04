@@ -40,6 +40,10 @@ progress{width:100%;height:8px;margin-top:8px}
   </nav>
 </header>
 <main>
+  <div id="inapp" class="card hide" style="border-color:#ffb020">
+    <b>⚠️ Bu sayfayı Chrome veya Safari'de aç</b>
+    <div class="meta">WhatsApp / Instagram içindeki tarayıcı videoyu telefona <b>kaydetmeye izin vermiyor</b>. Sağ üstteki <b>⋮</b> veya <b>…</b> menüsünden <b>"Tarayıcıda aç"</b> / <b>"Safari'de aç"</b> seç.</div>
+  </div>
   <section id="login" class="card hide">
     <div id="firstTime" class="meta hide">👋 İlk kurulum: bu panel için bir şifre belirle (en az 6 karakter). Sonraki girişlerde bu şifreyi kullanacaksın.</div>
     <label for="pw" id="pwLabel">Panel şifresi</label>
@@ -156,11 +160,12 @@ async function loadVideos() {
   box.innerHTML = videos.map((v, i) => \`
     <div class="card">
       <video controls playsinline preload="none" \${v.jpg ? 'poster="' + assetUrl(v.jpg.id) + '"' : ""} src="\${assetUrl(v.mp4.id)}"></video>
-      <div class="meta">\${esc(v.name)} · \${fmtSize(v.mp4.size)}</div>
+      <div class="meta">\${esc(v.name)} · 1080×1920 · 60fps · \${fmtSize(v.mp4.size)}</div>
+      <div class="meta">💡 Kalite düşmesin: Instagram'a <b>buradan doğrudan</b> paylaş. WhatsApp'tan göndereceksen <b>📎 → Belge</b> olarak gönder (video olarak gönderirsen WhatsApp sıkıştırır).</div>
       \${v.caption ? '<div class="cap">' + esc(v.caption) + "</div>" : ""}
       <div class="row">
-        <a class="btn primary" href="\${assetUrl(v.mp4.id, true)}" download>⬇️ İndir</a>
-        <button data-share="\${i}">📲 Kaydet / Paylaş</button>
+        <a class="btn primary" href="\${assetUrl(v.mp4.id, true)}" download="\${esc(v.mp4.name)}">⬇️ İndir (orijinal, \${fmtSize(v.mp4.size)})</a>
+        <button data-share="\${i}">📲 Galeriye kaydet / Paylaş</button>
       </div>
       <div class="row">
         \${v.caption ? '<button data-copy="' + i + '">📋 Açıklamayı kopyala</button>' : ""}
@@ -176,20 +181,33 @@ async function loadVideos() {
 }
 
 // iOS/Android share sheet → "Videoyu Kaydet" puts it straight into the gallery.
+// iOS/Android share sheet → "Videoyu Kaydet" puts the ORIGINAL file into the gallery.
 async function shareVideo(v, btn) {
   const name = v.mp4.name;
+  const label = btn.textContent;
   try {
-    btn.disabled = true; btn.textContent = "⏳ Hazırlanıyor…";
-    const blob = await (await fetch(assetUrl(v.mp4.id), { credentials: "same-origin" })).blob();
-    const file = new File([blob], name, { type: "video/mp4" });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({ files: [file], text: v.caption || "" });
-    } else {
-      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
-      toast("İndiriliyor…");
+    btn.disabled = true;
+    const res = await fetch(assetUrl(v.mp4.id), { credentials: "same-origin" });
+    if (!res.ok) throw new Error("indirme hatası " + res.status);
+    const total = Number(res.headers.get("content-length")) || v.mp4.size;
+    const reader = res.body.getReader(); const chunks = []; let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value); got += value.length;
+      btn.textContent = "⏳ " + Math.round((got / total) * 100) + "% (" + fmtSize(got) + ")";
     }
-  } catch (e) { if (e.name !== "AbortError") toast("Paylaşılamadı: " + e.message); }
-  finally { btn.disabled = false; btn.textContent = "📲 Kaydet / Paylaş"; }
+    const file = new File(chunks, name, { type: "video/mp4" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      btn.textContent = "📲 Paylaş menüsü…";
+      await navigator.share({ files: [file] });
+      toast("iPhone: 'Videoyu Kaydet' · Android: 'Galeri' / Instagram seç");
+    } else {
+      const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; a.click();
+      toast("İndirildi: İndirilenler klasörüne bak");
+    }
+  } catch (e) { if (e.name !== "AbortError") toast("Kaydedilemedi: " + e.message); }
+  finally { btn.disabled = false; btn.textContent = label; }
 }
 
 $("#ghSave").onclick = async () => {
@@ -271,6 +289,7 @@ async function start() {
   $("#tabs").classList.remove("hide");
   openTab("videos");
 }
+if (/FBAN|FBAV|Instagram|WhatsApp|; wv[)]/i.test(navigator.userAgent)) $("#inapp").classList.remove("hide");
 api("videos").then(start).catch(() => {});
 </script>
 </body></html>`;
