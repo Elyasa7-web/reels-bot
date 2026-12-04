@@ -149,6 +149,25 @@ async function validSession(request, env) {
   return timingSafeEqual(sig, await hmac(secret, "session:" + exp));
 }
 
+// ------------------------------------------------------------------ Pexels (free stock video)
+async function pexelsSearch(key, query, n) {
+  const url = `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&orientation=portrait&size=medium&per_page=${Math.min(40, n * 3)}`;
+  const res = await fetch(url, { headers: { authorization: key } });
+  if (!res.ok) return { error: res.status, clips: [] };
+  const data = await res.json();
+  const clips = [];
+  for (const v of data.videos || []) {
+    if (v.duration < 4) continue;
+    // best portrait mp4 around 720p (small download, plenty for a 1/2-res texture)
+    const files = (v.video_files || [])
+      .filter((f) => f.file_type === "video/mp4" && f.height >= f.width && f.width >= 360)
+      .sort((a, b) => Math.abs(a.width - 720) - Math.abs(b.width - 720));
+    if (files[0]) clips.push({ id: v.id, url: files[0].link, w: files[0].width, h: files[0].height, dur: v.duration });
+    if (clips.length >= n) break;
+  }
+  return { clips };
+}
+
 // ------------------------------------------------------------------ GitHub Actions OIDC
 // The workflow proves who it is with a short-lived GitHub-signed JWT, so no shared
 // secret has to be copied anywhere.
@@ -185,6 +204,12 @@ async function botApi(request, env, url) {
 
   if (action === "music" && request.method === "GET") return json({ music: await listMusic(env) });
   if (action === "broll" && request.method === "GET") return json({ broll: await listMusic(env, "broll:") });
+  if (action === "pexels" && request.method === "GET") {
+    const key = env.PEXELS_KEY || (await env.KV.get("auth:pexels_key"));
+    if (!key) return json({ clips: [], disabled: true });
+    const n = Math.max(1, Math.min(12, Number(p.get("n") || 6)));
+    return json(await pexelsSearch(key, (p.get("q") || "nature").slice(0, 80), n));
+  }
   if (action === "broll-file" && request.method === "GET") {
     const name = safeName(p.get("name"));
     const buf = name && (await env.KV.get(`broll:${name}`, "arrayBuffer"));
@@ -277,6 +302,20 @@ async function panelApi(request, env, url) {
   const method = request.method;
   const p = url.searchParams;
 
+  if (path === "settings" && method === "GET") {
+    return json({
+      github: Boolean(await githubToken(env)),
+      pexels: Boolean(env.PEXELS_KEY || (await env.KV.get("auth:pexels_key"))),
+    });
+  }
+  if (path === "pexels-key" && method === "POST") {
+    const { key } = await request.json().catch(() => ({}));
+    if (!key || key.length < 20 || key.length > 200) return json({ error: "Geçersiz anahtar" }, 400);
+    const test = await fetch("https://api.pexels.com/videos/search?query=ocean&per_page=1", { headers: { authorization: key } });
+    if (!test.ok) return json({ error: `Pexels anahtarı çalışmadı (${test.status})` }, 400);
+    await env.KV.put("auth:pexels_key", key);
+    return json({ ok: true });
+  }
   if (path === "github-token" && method === "POST") {
     const { token } = await request.json().catch(() => ({}));
     if (!token || token.length < 20 || token.length > 400) return json({ error: "Geçersiz token" }, 400);

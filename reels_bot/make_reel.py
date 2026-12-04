@@ -19,6 +19,7 @@ from pathlib import Path
 
 import audio
 import audio_mix
+import broll_auto
 import footage
 import numpy as np
 import selection
@@ -87,15 +88,26 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
           "bloom_radius": cfg["bloom_radius"] * random.uniform(0.8, 1.3),
           "fps": fps, "footage_strength": cfg.get("footage_strength", 0.9)}
     foot_file = base.with_suffix(".footage.npy")
+    fx["hook"] = random.choice(cfg.get("hook_overlays") or [""])
+    auto_dir = ROOT / "broll_auto"
     if cfg.get("footage", True):
         clips = footage.list_clips(ROOT / "broll")
+        if cfg.get("auto_broll", True):
+            energy = float(np.clip(np.mean(feats["env"]), 0, 1))
+            clips += broll_auto.fetch(track.stem, energy, auto_dir, random.Random(scene.seed),
+                                      cfg.get("auto_broll_clips", 8))
         fx["footage"] = footage.build(clips, seconds, cfg["width"], cfg["height"],
                                       random.randrange(1 << 30), foot_file)["path"]
+    # thumbnail: a third into the finale escape (rings flying, footage showing)
+    fin = windows[-1]
+    thumb_idx = fin.start + (fin.end - fin.start) // 3
     try:
-        _encode(cfg, scene, theme, feats, fx, states, mix_wav, video, base.with_suffix(".jpg"))
+        _encode(cfg, scene, theme, feats, fx, states, mix_wav, video, base.with_suffix(".jpg"), thumb_idx)
     finally:
         mix_wav.unlink(missing_ok=True)
         foot_file.unlink(missing_ok=True)
+        for f in footage.list_clips(auto_dir):
+            f.unlink(missing_ok=True)
 
     if pick.from_queue_line:
         selection.consume_queue_line(ROOT / "queue.txt", pick.from_queue_line)
@@ -136,7 +148,7 @@ def _build_soundtrack(cfg: dict, track: Path, start: float, seconds: float, spee
 
 
 def _encode(cfg: dict, scene: Scene, theme: str, feats: dict, fx: dict, states: list,
-            audio_file: Path, video: Path, thumb: Path) -> None:
+            audio_file: Path, video: Path, thumb: Path, thumb_idx: int) -> None:
     w, h, fps = cfg["width"], cfg["height"], cfg["fps"]
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{w}x{h}", "-r", str(fps), "-i", "-", "-i", str(audio_file),
@@ -147,7 +159,7 @@ def _encode(cfg: dict, scene: Scene, theme: str, feats: dict, fx: dict, states: 
     workers = cfg["workers"] or max(1, min(8, cpus - 2 if cpus > 8 else cpus))
     ff = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     t0 = time.time()
-    thumb_idx = len(states) // 3
+    thumb_idx = min(max(0, thumb_idx), len(states) - 1)
     with Pool(workers, initializer=render.init_worker,
               initargs=(w, h, scene, theme, feats, fx)) as pool:
         for i, frame in enumerate(pool.imap(render.render_frame, enumerate(states), chunksize=4)):
@@ -167,7 +179,8 @@ def _encode(cfg: dict, scene: Scene, theme: str, feats: dict, fx: dict, states: 
 
 def _write_caption(cfg: dict, path: Path, track: Path, speed: float, rings: int) -> None:
     song = track.stem + (" (Sped Up)" if speed != 1.0 else "")
-    text = f"{random.choice(cfg['hooks'])}\n\n🎵 {song}\n{rings} rings\n\n{cfg['hashtags']}\n"
+    tags = " ".join(dict.fromkeys(broll_auto.genre_tags(track.stem) + cfg["hashtags"].split()))
+    text = f"{random.choice(cfg['hooks'])}\n\n🎵 {song}\n{rings} rings\n\n{tags}\n"
     path.write_text(text, "utf-8")
 
 

@@ -38,5 +38,15 @@
   "break_rate_min": 60,
   "break_rate_max": 110,
   "footage": true,
-  "footage_strength": 0.9
+  "footage_strength": 0.9,
+  "auto_broll": true,
+  "auto_broll_clips": 8,
+  "hook_overlays": [
+    "WAIT FOR THE DROP",
+    "CAN IT ESCAPE ALL THE RINGS?",
+    "WATCH TILL THE END",
+    "HOW MANY RINGS CAN IT BREAK?",
+    "DON'T BLINK",
+    "THIS GETS CRAZY"
+  ]
 }

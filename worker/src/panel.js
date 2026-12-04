@@ -65,6 +65,12 @@ progress{width:100%;height:8px;margin-top:8px}
     </div>
     <div class="card"><b>Şarkılar</b><div id="musicList" class="list"></div></div>
     <div class="card">
+      <b>🎬 Otomatik görüntü (Pexels)</b> <span id="pxStatus" class="pill">…</span>
+      <div class="meta">Bot, her şarkının türüne ve enerjisine uygun kısa videoları Pexels'ten (ücretsiz, telifsiz) kendisi bulur. Bu videolar <b>sadece top halkaları kırarken</b> halkaların içinde görünür. Anahtarı bir kez yapıştırman yeterli: <a href="https://www.pexels.com/api/" target="_blank" rel="noopener" style="color:var(--acc)">pexels.com/api</a> → ücretsiz hesap → <i>Your API Key</i> → kopyala.</div>
+      <div class="row"><input id="pxKey" type="password" placeholder="Pexels API anahtarı" autocomplete="off"></div>
+      <div class="row"><button id="pxSave" class="primary">Kaydet</button></div>
+    </div>
+    <div class="card">
       <b>🎞 Arka plan videoları (isteğe bağlı)</b>
       <div class="meta">Top halkaları kırarken halkaların içinde bu videolar oynar (her 3-5 sn'de bir değişir). Kısa klipler yükle (en fazla 25 MB; çiçek, deniz, şehir, gökyüzü…). Hiç yoksa bot kendi akışkan dokusunu kullanır.</div>
       <div class="row"><input type="file" id="brollFile" accept="video/*" multiple></div>
@@ -194,6 +200,7 @@ $("#ghSave").onclick = async () => {
 };
 
 async function loadMusic() {
+  loadSettings().catch(() => {});
   const { music } = await api("music");
   $("#musicList").innerHTML = music.length ? music.map((m) => {
     const name = m.name;
@@ -220,6 +227,16 @@ $("#musicFile").onchange = async (e) => {
     catch (err) { toast(f.name + ": " + err.message); }
   }
   prog.classList.add("hide"); e.target.value = ""; loadMusic();
+};
+async function loadSettings() {
+  const s = await api("settings");
+  $("#pxStatus").textContent = s.pexels ? "✅ bağlı" : "❌ anahtar yok";
+}
+$("#pxSave").onclick = async () => {
+  try {
+    await api("pexels-key", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: $("#pxKey").value.trim() }) });
+    $("#pxKey").value = ""; toast("Pexels bağlandı ✅"); loadSettings();
+  } catch (e) { toast(e.message); }
 };
 $("#brollFile").onchange = async (e) => {
   const files = [...e.target.files]; const prog = $("#brollProg");

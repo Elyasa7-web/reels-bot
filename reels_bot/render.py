@@ -101,7 +101,38 @@ def render_frame(args: tuple[int, FrameState]) -> bytes:
         pop = max(0.0, 1 - st.shock_age / 0.35) + 0.07 * beat        # counter "pops" on breakouts
         ImageDraw.Draw(img).text((_G["cx"], _G["cy"]), text, font=_font(120 * (1 + 0.22 * pop)),
                                  fill=(255, 255, 255), anchor="mm", stroke_width=2, stroke_fill=(0, 0, 0))
+        _draw_hook(img, st.t)
     return img.tobytes()
+
+
+HOOK_SECONDS = 2.8
+
+
+def _draw_hook(img: Image.Image, t: float) -> None:
+    """Opening hook text: pops in, holds, fades out — keeps viewers watching."""
+    hook = _G["fx"].get("hook")
+    if not hook or t >= HOOK_SECONDS:
+        return
+    pop_in = min(1.0, t / 0.25)
+    fade = 1.0 if t < HOOK_SECONDS - 0.4 else max(0.0, (HOOK_SECONDS - t) / 0.4)
+    scale = 0.7 + 0.3 * (1 - (1 - pop_in) ** 3) + 0.04 * math.sin(t * 6)
+    font = _font(70 * scale)
+    d = ImageDraw.Draw(img)
+    words, lines, cur = hook.split(), [], ""
+    for w in words:                                   # wrap to ~85% of the width
+        trial = (cur + " " + w).strip()
+        if d.textlength(trial, font=font) > _G["w"] * 0.85 and cur:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = trial
+    lines.append(cur)
+    v = int(255 * fade)
+    y = _G["h"] * 0.2 - (len(lines) - 1) * 40 * scale
+    for line in lines:
+        d.text((_G["cx"], y), line, font=font, fill=(v, v, v), anchor="mm",
+               stroke_width=5, stroke_fill=(0, 0, 0))
+        y += 84 * scale
 
 
 def _footage_lum(idx: int) -> np.ndarray | None:
