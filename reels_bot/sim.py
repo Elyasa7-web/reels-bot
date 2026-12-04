@@ -58,6 +58,11 @@ class FrameState:
     outro: float              # -1 while playing, 0..1 during outro
     hit_flash: float
     open: float               # 1 while escaping (music open), 0 inside (muffled)
+    squash: float = 0.0       # 0..1 ball squash right after a bounce
+    squash_ang: float = 0.0   # wall normal of the last bounce
+    impacts: tuple = ()       # ((angle, age), ...) light ripples on the border
+    shock_age: float = 9.0    # seconds since the last escape started (shockwave)
+    ball_dir: float = 0.0     # velocity direction (for stretch)
 
 
 def ang_diff(a: float, b: float) -> float:
@@ -114,153 +119,202 @@ def build_offsets(windows: list[Window], rnd: random.Random) -> np.ndarray:
 
 
 # --------------------------------------------------------------------------- simulation
+GRAVITY = 1500.0          # px/s², screen-down
+SUBSTEPS = 8
+MAX_SPIN = 6.5            # rad/s, ring field rotation limit
+SPIN_ACCEL = 22.0         # rad/s², how fast the rotation can change
+SAFE_MARGIN = 0.6        # rad kept between the open gap and the next wall hit
+
+
+class Ball:
+    """Point mass under gravity inside a circle: exact reflection at the wall and
+    energy conservation (speed is re-derived from the energy after each bounce so
+    numerical drift never makes the ball die out or speed up)."""
+
+    def __init__(self, wall: float, speed: float, rnd: random.Random):
+        self.wall = wall
+        a = rnd.uniform(0, TWO_PI)
+        self.p = [math.cos(a) * wall * 0.3, math.sin(a) * wall * 0.3]
+        d = rnd.uniform(0, TWO_PI)
+        self.energy = 0.5 * speed * speed               # E = v²/2 - g·y   (at y = 0)
+        v = self._speed_at(self.p[1])
+        self.v = [math.cos(d) * v, math.sin(d) * v]
+
+    def _speed_at(self, y: float) -> float:
+        return math.sqrt(max(2 * (self.energy + GRAVITY * y), 1e4))
+
+    def step(self, dt: float) -> list:
+        """Advance dt; returns [(t_offset, angle), ...] wall hits during the step."""
+        hits, h = [], dt / SUBSTEPS
+        for i in range(SUBSTEPS):
+            self.v[1] += GRAVITY * h
+            self.p[0] += self.v[0] * h
+            self.p[1] += self.v[1] * h
+            d = math.hypot(*self.p)
+            if d >= self.wall:
+                nx, ny = self.p[0] / d, self.p[1] / d
+                dot = self.v[0] * nx + self.v[1] * ny
+                if dot > 0:
+                    self.v[0] -= 2 * dot * nx
+                    self.v[1] -= 2 * dot * ny
+                self.p = [nx * self.wall, ny * self.wall]
+                s = self._speed_at(self.p[1]) / max(math.hypot(*self.v), 1e-6)
+                self.v = [self.v[0] * s, self.v[1] * s]
+                hits.append(((i + 1) * h, math.atan2(ny, nx)))
+        return hits
+
+    def clone(self) -> "Ball":
+        b = Ball.__new__(Ball)
+        b.wall, b.energy, b.p, b.v = self.wall, self.energy, self.p[:], self.v[:]
+        return b
+
+    def predict_hits(self, horizon: float, dt: float) -> list:
+        """Future wall hits [(dt_from_now, angle)] — the motion is deterministic."""
+        b, out, t = self.clone(), [], 0.0
+        while t < horizon:
+            out += [(t + o, a) for o, a in b.step(dt)]
+            t += dt
+        return out
+
+    def launch_inward(self, angle: float, rnd: random.Random) -> None:
+        """Back from the tunnel: start at the wall, heading inward (energy kept)."""
+        self.p = [math.cos(angle) * self.wall, math.sin(angle) * self.wall]
+        d = angle + math.pi + rnd.uniform(-0.6, 0.6)
+        v = self._speed_at(self.p[1])
+        self.v = [math.cos(d) * v, math.sin(d) * v]
+
+
+def _signed(a: float) -> float:
+    return (a + math.pi) % TWO_PI - math.pi
+
+
 def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
              outro_s: float) -> list[FrameState]:
+    """Physics drives the ball; the ring field's rotation is what we steer: it keeps
+    the open gap away from where the ball will hit next, and turns the gap to meet
+    the ball exactly when an escape window (music drop) starts."""
     rnd = random.Random(scene.seed)
     offs = scene.offsets
     dt = 1.0 / fps
     wall = scene.inner_r - scene.ball_r
-    v = scene.ball_speed
     n_play = int(play_s * fps)
     n_total = n_play + int(outro_s * fps)
-    spin_phase, spin_amp = rnd.uniform(0, TWO_PI), rnd.uniform(0.25, 0.6)
-    rot0 = rnd.uniform(0, TWO_PI)
-    lookahead = int(2.2 * wall / v * fps) + 1
-
-    def rot_at(tt: float) -> float:
-        # smooth back-and-forth rotation of the whole ring field
-        return rot0 + spin_amp / 0.3 * (math.sin(0.3 * tt + spin_phase) - math.sin(spin_phase)) + 0.15 * tt
-
-    def gap(k: int, tt: float) -> float:
-        return rot_at(tt) + float(offs[min(k, len(offs) - 1)])
-
-    ang = rnd.uniform(0, TWO_PI)
-    pos = [0.0, 0.0]
-    vel = [math.cos(ang) * v, math.sin(ang) * v]
+    ball = Ball(wall, scene.ball_speed, rnd)
+    rot, omega = rnd.uniform(0, TWO_PI), 0.0
+    cruise_phase = rnd.uniform(0, TWO_PI)
+    hits_ahead = ball.predict_hits(2.5, dt)
     removed_f = 0.0
-    w_idx, escaping, aimed = 0, False, False
-    esc_rate, esc_target, done_rings = 0.0, 0, 0
-    esc_elapsed = 0.0
+    w_idx, escaping = 0, False
+    esc_rate, esc_target, done_rings, esc_elapsed = 0.0, 0, 0, 0.0
     trail: list[tuple] = []
     particles: list[list] = []
-    flash, openness = 0.0, 0.0
+    impacts: list[list] = []          # [angle, age] for wall light ripples
+    flash, openness, squash, squash_ang, shock_age = 0.0, 0.0, 0.0, 0.0, 9.0
     states: list[FrameState] = []
 
+    def gap_at(k: int, r: float) -> float:
+        return r + float(offs[min(k, len(offs) - 1)])
+
     def start_escape(f: int, win: Window) -> None:
-        nonlocal escaping, esc_target, esc_rate, flash, esc_elapsed
-        escaping = True
-        esc_elapsed = 0.0
+        nonlocal escaping, esc_target, esc_rate, flash, esc_elapsed, shock_age
+        escaping, esc_elapsed, shock_age, flash = True, 0.0, 0.0, 1.0
         esc_target = done_rings + win.rings
-        esc_rate = win.rings / max(int(0.6 * fps), win.end - f - 1) * fps
-        flash = 1.0
+        esc_rate = win.rings / max(int(0.6 * fps), win.end - f - 3) * fps
 
     for f in range(n_total):
         t = f * dt
         playing = f < n_play
         win = windows[w_idx] if w_idx < len(windows) else None
-        if playing and not escaping and win and f >= win.start + int(1.5 * fps):
-            # safety net: never miss a window (rare) – snap into the tunnel mouth
-            g = gap(int(removed_f), t)
-            pos = [math.cos(g) * wall, math.sin(g) * wall]
+        k = int(removed_f)
+
+        # ---------------- steer the ring rotation
+        if playing and not escaping:
+            target = 0.6 * math.sin(0.3 * t + cruise_phase) + 0.25          # lazy cruise
+            aim_i = None
+            if win:
+                aim_i = next((i for i, (ht, _) in enumerate(hits_ahead)
+                              if t + ht >= win.start * dt - 0.2), None)
+                if aim_i is not None and t + hits_ahead[aim_i][0] > win.start * dt + 1.5:
+                    aim_i = None
+            # the hits we must NOT let into the gap: every hit before the aimed one (max 2)
+            guard = hits_ahead[: aim_i if aim_i is not None else 2][:2]
+            if aim_i is not None:
+                ht, ha = hits_ahead[aim_i]
+                target = _signed(ha - gap_at(k, rot)) / max(ht, dt)
+            for ht, ha in guard:
+                predicted = gap_at(k, rot + target * ht)
+                if ang_diff(predicted, ha) < scene.hw + SAFE_MARGIN:
+                    side = 1 if _signed(predicted - ha) >= 0 else -1
+                    want = ha + side * (scene.hw + SAFE_MARGIN + 0.35)
+                    target = _signed(want - gap_at(k, rot)) / max(ht, dt)
+                    break
+            target = max(-MAX_SPIN, min(MAX_SPIN, target))
+            omega += max(-SPIN_ACCEL * dt, min(SPIN_ACCEL * dt, target - omega))
+        else:
+            omega += (0.2 - omega) * 0.1
+        rot += omega * dt
+
+        # ---------------- ball
+        if playing and not escaping and win and f >= win.start + int(2.0 * fps):
+            # safety net (rare): turn the gap straight onto the ball
+            rot = math.atan2(ball.p[1], ball.p[0]) - float(offs[min(k, len(offs) - 1)])
             start_escape(f, win)
         if playing and escaping:
             removed_prev = int(removed_f)
             removed_f = min(esc_target, removed_f + esc_rate * dt)
             k = int(removed_f)
-            g = gap(k, t)
-            # ball flies out into the tunnel (like the reference), easing out at the start
-            # and back to the wall just before the tunnel ends, so it never teleports
+            g = gap_at(k, rot)
             esc_elapsed += dt
             left = (esc_target - removed_f) / max(esc_rate, 1e-6)
             out_r = min(62.0, esc_elapsed * 520.0, left * 520.0) + 8.0 * math.sin(t * 5.0) * min(1.0, esc_elapsed * 4)
             wob = wall + max(0.0, out_r)
-            pos = [math.cos(g) * wob, math.sin(g) * wob]
+            ball.p = [math.cos(g) * wob, math.sin(g) * wob]
             for _ in range(min(4, 2 * (k - removed_prev))):
-                _spawn(particles, rnd, g, math.hypot(*pos), 1)
+                _spawn(particles, rnd, g, wob, 1)
             if k > removed_prev:
                 flash = max(flash, 0.55)
-            if removed_f >= esc_target:          # tunnel ends → bounce back inside
-                escaping, aimed = False, False
+            if removed_f >= esc_target:
+                escaping = False
                 done_rings = esc_target
                 w_idx += 1
-                vel = _choose_bounce(pos, wall, v, t, rnd, gap, k, scene.hw, None)
+                ball.launch_inward(g, rnd)
+                hits_ahead = ball.predict_hits(2.5, dt)
                 flash = 1.0
         elif playing:
-            pos, vel, hit_t = _fly(pos, vel, wall, dt)
-            if hit_t is not None:
-                tt = t + hit_t
-                k = int(removed_f)
-                if win and aimed and ang_diff(math.atan2(pos[1], pos[0]), gap(k, tt)) < scene.hw:
-                    start_escape(f, win)           # arrived in the tunnel mouth
-                else:
-                    aim_for = win if (win and win.start - f <= lookahead) else None
-                    aimed = aim_for is not None
-                    vel = _choose_bounce(pos, wall, v, tt, rnd, gap, k, scene.hw, aim_for)
+            hits = ball.step(dt)
+            hits_ahead = [(ht - dt, ha) for ht, ha in hits_ahead if ht - dt > 0]
+            for off_t, ang in hits:
+                impacts.append([ang, 0.0])
+                squash, squash_ang = 1.0, ang
+                if win and t >= win.start * dt - 0.4 and ang_diff(ang, gap_at(k, rot)) < scene.hw:
+                    start_escape(f, win)                 # the gap met the ball → break out
+                    break
+            if hits and not escaping:
+                hits_ahead = ball.predict_hits(2.5, dt)
         else:
             removed_f = float(scene.rings)
             escaping = False
 
         target_open = 1.0 if (escaping or not playing) else 0.0
         openness += (target_open - openness) * (0.55 if target_open > openness else 0.25)
-        trail = ([tuple(pos)] + trail)[:12] if playing else trail[1:]
+        trail = ([tuple(ball.p)] + trail)[:14] if playing else trail[1:]
         particles = _step_particles(particles, dt)
+        impacts = [[a, age + dt] for a, age in impacts if age + dt < 0.6][-6:]
         flash *= 0.86
+        squash *= 0.8
+        shock_age += dt
+        vx, vy = ball.v
         states.append(FrameState(
             t=t, s_disp=min(float(scene.rings), removed_f), removed=min(scene.rings, int(removed_f)),
-            rot=rot_at(t), hw=scene.hw,
-            ball=tuple(pos) if playing else (math.nan, math.nan), trail=tuple(trail),
+            rot=rot, hw=scene.hw,
+            ball=tuple(ball.p) if playing else (math.nan, math.nan), trail=tuple(trail),
             hue=(t * 0.12) % 1.0, particles=tuple((p[0], p[1], p[4] / p[5], p[6]) for p in particles),
             outro=-1.0 if playing else (f - n_play) / max(1, n_total - n_play - 1),
             hit_flash=flash, open=openness,
+            squash=squash, squash_ang=squash_ang, impacts=tuple(tuple(i) for i in impacts),
+            shock_age=shock_age, ball_dir=math.atan2(vy, vx),
         ))
     return states
-
-
-def _fly(pos: list, vel: list, wall: float, dt: float) -> tuple[list, list, float | None]:
-    """Move one frame; stop exactly at the wall if it is reached (returns time of hit)."""
-    px, py, vx, vy = pos[0], pos[1], vel[0], vel[1]
-    a = vx * vx + vy * vy
-    b = 2 * (px * vx + py * vy)
-    c = px * px + py * py - wall * wall
-    disc = b * b - 4 * a * c
-    if disc >= 0:
-        th = (-b + math.sqrt(disc)) / (2 * a)
-        if 0 <= th <= dt:
-            return [px + vx * th, py + vy * th], vel, th
-    return [px + vx * dt, py + vy * dt], vel, None
-
-
-def _choose_bounce(pos: list, wall: float, v: float, t: float, rnd: random.Random,
-                   gap, k: int, hw: float, aim: Window | None) -> list:
-    """New inward velocity from a wall point. With `aim`, head for the tunnel mouth
-    (the gap keeps rotating while the ball flies, so iterate). Otherwise pick a
-    natural-looking bounce whose next wall hit avoids the open gap."""
-    px, py = pos
-    p_ang = math.atan2(py, px)
-    if aim is not None:
-        phi = gap(k, t + 0.2)
-        for _ in range(5):
-            qx, qy = math.cos(phi) * wall, math.sin(phi) * wall
-            phi = gap(k, t + math.hypot(qx - px, qy - py) / v)
-        if ang_diff(phi, p_ang) > 0.5:
-            qx, qy = math.cos(phi) * wall, math.sin(phi) * wall
-            L = math.hypot(qx - px, qy - py)
-            return [(qx - px) / L * v, (qy - py) / L * v]
-    best, best_score = None, -9.0
-    for _ in range(16):
-        a = p_ang + math.pi + rnd.uniform(-1.15, 1.15)
-        dx, dy = math.cos(a), math.sin(a)
-        L = -2 * (px * dx + py * dy)
-        if L < wall * 0.6:
-            continue
-        hx, hy = px + dx * L, py + dy * L
-        score = ang_diff(math.atan2(hy, hx), gap(k, t + L / v)) - hw
-        if score > 0.35:
-            return [dx * v, dy * v]
-        if score > best_score:
-            best, best_score = (dx, dy), score
-    dx, dy = best if best else (-px / wall, -py / wall)
-    return [dx * v, dy * v]
 
 
 def _spawn(particles: list, rnd: random.Random, phi: float, radius: float, n: int) -> None:

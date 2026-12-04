@@ -1,0 +1,84 @@
+🎬 *REELS BOT – KULLANIM KILAVUZU*
+
+━━━━━━━━━━━━━━━━━━
+📱 *1) PANELE NASIL GİRERİM?*
+━━━━━━━━━━━━━━━━━━
+Adres: https://reels-bot.elyasakapucu75.workers.dev
+
+• Telefonda (Chrome/Safari) bu adresi aç.
+• Belirlediğin *panel şifresini* yaz → Giriş.
+• Bir kere girince 30 gün hatırlar.
+• İpucu: Tarayıcı menüsü → *"Ana ekrana ekle"* → uygulama gibi simgesi olur.
+
+━━━━━━━━━━━━━━━━━━
+⏰ *2) BOT NE ZAMAN ÇALIŞIR?*
+━━━━━━━━━━━━━━━━━━
+• *Her sabah 08:00'de otomatik 2 video* üretir.
+• Videolar yaklaşık *08:30'da* panelde hazır olur.
+• Bilgisayarın açık olmasına GEREK YOK (her şey bulutta çalışır).
+• Tamamen ücretsiz.
+
+━━━━━━━━━━━━━━━━━━
+🎬 *3) VİDEOLAR SEKMESİ*
+━━━━━━━━━━━━━━━━━━
+Her video için:
+• ▶️ Videoyu orada izleyebilirsin.
+• *⬇️ İndir* → videoyu telefonun Dosyalar/İndirilenler klasörüne indirir.
+• *📲 Kaydet / Paylaş* → paylaşım menüsü açılır:
+   – iPhone: "Videoyu Kaydet" → Fotoğraflar'a gider
+   – Android: Galeri / Drive / doğrudan Instagram
+• *📋 Açıklamayı kopyala* → hazır açıklama + şarkı adı + hashtag'ler kopyalanır,
+  Instagram'da açıklamaya yapıştır.
+• *🗑 Sil* → videoyu kaldırır.
+
+━━━━━━━━━━━━━━━━━━
+🎵 *4) MÜZİK NASIL EKLENİR? (Müzik sekmesi)*
+━━━━━━━━━━━━━━━━━━
+• *Şarkı yükle* butonuna bas → telefonundaki *mp3 / m4a* dosyasını seç.
+  (Birden fazla seçebilirsin, şarkı başına en fazla 25 MB.)
+• Dosya adı videoda şarkı adı olarak yazılır.
+  Örn: "twenty one pilots - Stressed Out.mp3"
+• *YouTube linki vermiyorsun* – şarkının dosyası telefonunda/bilgisayarında olmalı.
+• Bot her sabah bu listeden *rastgele* seçer (son 10 videoda kullanılanı tekrar etmez).
+• Silmek için şarkının yanındaki *Sil*.
+
+🎞 *Arka plan videoları (isteğe bağlı)* – aynı sekmede:
+• Top halkaları kırarken halkaların İÇİNDE oynayan görüntüler.
+• Kısa klipler yükle (deniz, çiçek, şehir, gökyüzü… en fazla 25 MB).
+• Hiç yüklemezsen bot kendi akışkan dumanlı görüntüsünü kullanır.
+
+⏱ *Şarkının hep belli bir yerden başlaması:* "başlangıç noktaları" kutusuna:
+  {"sarki.mp3": "1:05"}
+  yazıp Kaydet. (Yazmazsan bot şarkının en güçlü yerini – nakaratı – kendisi bulur.)
+
+━━━━━━━━━━━━━━━━━━
+📋 *5) KUYRUK SEKMESİ (bir sonraki videoyu ben seçeyim)*
+━━━━━━━━━━━━━━━━━━
+Her satır = 1 video. Kullanılınca satır silinir.
+Biçim:  şarkı adı | başlangıç | tema | halka sayısı
+Örnekler:
+  stressed out | 0:45
+  stressed out | 1:10 | gold
+  just the two of us | 0:30 | mono | 2500
+• Şarkı adının bir kısmını yazman yeter.
+• Temalar: aurora, gold, mono, sunset, neon, ice, ember
+• Kuyruk boşsa bot rastgele seçer.
+
+━━━━━━━━━━━━━━━━━━
+▶️ *6) ÜRET SEKMESİ (hemen video istiyorum)*
+━━━━━━━━━━━━━━━━━━
+• Adet (1-5), şarkı, başlangıç, süre (sn) yaz → *Üretimi başlat*.
+• Boş bırakırsan bot kendi seçer.
+• Her video ~7-12 dakikada hazır olur → Videolar sekmesine gelir.
+• "Son çalışmalar" kısmında ⏳ devam ediyor / ✅ bitti / ❌ hata görürsün.
+
+━━━━━━━━━━━━━━━━━━
+❓ *SIK SORULAR*
+━━━━━━━━━━━━━━━━━━
+• *Video gelmedi?* → Üret sekmesi → Son çalışmalar'a bak. ❌ varsa
+  Müzik sekmesinde en az 1 şarkı olduğundan emin ol.
+• *Şifremi unuttum?* → Claude'a söyle, sıfırlansın.
+• *Instagram sesi kapattı?* → Popüler şarkılarda telif olabilir; videoyu sessiz
+  yükleyip şarkıyı Instagram'ın kendi müzik kütüphanesinden eklemek en güvenlisi.
+• *Videolar nerede saklanıyor?* → GitHub'daki özel deponun "Releases" bölümünde
+  (github.com/Elyasa7-web/reels-bot/releases). Müzikler Cloudflare'de.

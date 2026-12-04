@@ -49,7 +49,10 @@ def init_worker(w: int, h: int, scene: Scene, theme_name: str, audio: dict, fx: 
         cols=[np.array(th[x], np.float32) / 255 for x in "abc"],
         footage=np.load(fx["footage"], mmap_mode="r") if fx.get("footage") else None,
         dust=_make_dust(scene.seed),
+        fonts={},
     )
+    ann = np.flatnonzero(((r > scene.inner_r - 40) & (r < scene.inner_r + 90)).ravel())
+    _G.update(ann_idx=ann, ann_r=r.ravel()[ann], ann_theta=_G["theta"].ravel()[ann])
 
 
 def _make_dust(seed: int, n: int = 2600) -> dict:
@@ -69,6 +72,13 @@ def _load_font(size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default()
 
 
+def _font(size: int) -> ImageFont.FreeTypeFont:
+    size = int(size // 4 * 4)
+    if size not in _G["fonts"]:
+        _G["fonts"][size] = _load_font(size)
+    return _G["fonts"][size]
+
+
 def render_frame(args: tuple[int, FrameState]) -> bytes:
     idx, st = args
     au = _G["audio"]
@@ -78,15 +88,19 @@ def render_frame(args: tuple[int, FrameState]) -> bytes:
         buf = _draw_outro(j, st)
         text = None
     else:
+        zoom = 1.0 + 0.022 * beat + 0.03 * max(0.0, 1 - st.shock_age / 0.5)   # beat / shock punch
+        _G["zoom"] = zoom
         buf = _draw_rings(st, env, beat, idx)
+        _draw_ripples(buf, st)
         _draw_dust(buf, st, beat)
         buf = np.maximum(buf, _draw_sprites(st))
         text = str(max(0, _G["scene"].rings - st.removed))
     buf = _post(buf, beat)
     img = Image.fromarray(buf, "RGB")
     if text:
-        ImageDraw.Draw(img).text((_G["cx"], _G["cy"]), text, font=_G["font"], fill=(255, 255, 255),
-                                 anchor="mm", stroke_width=2, stroke_fill=(0, 0, 0))
+        pop = max(0.0, 1 - st.shock_age / 0.35) + 0.07 * beat        # counter "pops" on breakouts
+        ImageDraw.Draw(img).text((_G["cx"], _G["cy"]), text, font=_font(120 * (1 + 0.22 * pop)),
+                                 fill=(255, 255, 255), anchor="mm", stroke_width=2, stroke_fill=(0, 0, 0))
     return img.tobytes()
 
 
@@ -110,7 +124,8 @@ def _draw_rings(st: FrameState, env: float, beat: float, idx: int = 0) -> np.nda
     ring (k == removed) is the bright border of the core and has a gap too — the
     ball breaks out through it."""
     g, sc, th = _G, _G["scene"], _G["theme"]
-    r, theta = g["r"], g["theta"]
+    theta = g["theta"]
+    r = g["r"] * np.float32(1.0 / g.get("zoom", 1.0))        # beat zoom pulse
     sp = np.float32(sc.spacing)
     u = (r - sc.inner_r) / sp + np.float32(st.s_disp)
     kf = np.floor(u + 0.5)
@@ -148,6 +163,13 @@ def _draw_rings(st: FrameState, env: float, beat: float, idx: int = 0) -> np.nda
     halo = np.float32(th["glow"] * 0.35 * (0.4 + 0.6 * env + 0.4 * beat)) * g["glow_base"]
     out += col * (halo * alive)[..., None]
 
+    # shockwave: a bright ring racing outward when the ball breaks out
+    if st.shock_age < 0.9:
+        r_b = sc.inner_r + (st.removed - st.s_disp) * sc.spacing
+        rs = np.float32(r_b + st.shock_age * 1500.0)
+        wave = np.exp(-((r - rs) / np.float32(26.0)) ** 2) * np.float32(0.9 * (1 - st.shock_age / 0.9))
+        out += (np.float32(0.6) + 0.4 * c) * (wave * alive)[..., None]
+
     # dark core inside the border ring, with "star dust" that shows while escaping
     r_border = sc.inner_r + (st.removed - st.s_disp) * sc.spacing
     inside = r < np.float32(r_border - 2.5)
@@ -156,13 +178,32 @@ def _draw_rings(st: FrameState, env: float, beat: float, idx: int = 0) -> np.nda
     return out
 
 
+def _draw_ripples(buf: np.ndarray, st: FrameState) -> None:
+    """Light ripple running along the border wherever the ball hits the wall."""
+    if not st.impacts:
+        return
+    g, sc = _G, _G["scene"]
+    r_b = sc.inner_r + (st.removed - st.s_disp) * sc.spacing
+    rr = g["ann_r"] / np.float32(g.get("zoom", 1.0))
+    acc = np.zeros(len(rr), np.float32)
+    for ang, age in st.impacts:
+        life = 1 - age / 0.6
+        da = np.abs(np.mod(g["ann_theta"] - np.float32(ang) + np.float32(math.pi), np.float32(2 * math.pi)) - np.float32(math.pi))
+        spread = np.float32(0.18 + age * 1.6)
+        radial = np.exp(-((rr - np.float32(r_b - 2 + age * 70)) / np.float32(5 + age * 18)) ** 2)
+        acc += np.exp(-(da / spread) ** 2) * radial * np.float32(life * 1.1)
+    c = g["cols"][2]
+    flat = buf.reshape(-1, 3)
+    flat[g["ann_idx"]] += acc[:, None] * (np.float32(0.55) + 0.45 * c)
+
+
 def _draw_dust(buf: np.ndarray, st: FrameState, beat: float) -> None:
     """Twinkling dust orbiting just outside the border ring (fades in while escaping)."""
     strength = 0.25 + 0.75 * st.open
     d, g, sc = _G["dust"], _G, _G["scene"]
     r_border = sc.inner_r + (st.removed - st.s_disp) * sc.spacing
     ang = d["ang"] + d["spd"] * st.t
-    rad = r_border + 3 + d["off"] * (0.6 + 0.4 * st.open)
+    rad = (r_border + 3 + d["off"] * (0.6 + 0.4 * st.open)) * g.get("zoom", 1.0)
     x = (g["cx"] + np.cos(ang) * rad).astype(np.int32)
     y = (g["cy"] + np.sin(ang) * rad).astype(np.int32)
     tw = (0.45 + 0.55 * np.sin(d["tw"] + st.t * 6.0) ** 2) * strength * (0.8 + 0.4 * beat)
@@ -186,7 +227,9 @@ def _draw_sprites(st: FrameState) -> np.ndarray:
     d = ImageDraw.Draw(img)
     cx, cy = g["cx"], g["cy"]
     th_c = g["theme"]["c"]
+    z = g.get("zoom", 1.0)
     for x, y, life, size in st.particles:
+        x, y = x * z, y * z
         s = size * (0.4 + 0.6 * life)
         col = tuple(int(v * life) for v in th_c)
         d.ellipse((cx + x - s, cy + y - s, cx + x + s, cy + y + s), fill=col)
@@ -194,12 +237,23 @@ def _draw_sprites(st: FrameState) -> np.ndarray:
     n = len(pts)
     for i in range(n - 1, 0, -1):
         f = 1 - i / n
-        (x0, y0), (x1, y1) = pts[i], pts[i - 1]
+        (x0, y0), (x1, y1) = (pts[i][0] * z, pts[i][1] * z), (pts[i - 1][0] * z, pts[i - 1][1] * z)
         d.line((cx + x0, cy + y0, cx + x1, cy + y1), fill=_hue_rgb(st.hue, 0.2 + 0.7 * f),
                width=max(2, int(sc.ball_r * 1.7 * f)))
-    bx, by = st.ball
+    bx, by = st.ball[0] * z, st.ball[1] * z
+    # squash on impact (flattened along the wall normal), stretch along velocity in flight
+    if st.squash > 0.05:
+        axis, a_s, b_s = st.squash_ang, 1 - 0.38 * st.squash, 1 + 0.3 * st.squash
+    else:
+        axis, a_s, b_s = st.ball_dir, 1.18, 0.88
+    ca, sa = math.cos(axis), math.sin(axis)
     for rad, col in ((sc.ball_r, _hue_rgb(st.hue)), (sc.ball_r * 0.5, (255, 255, 255))):
-        d.ellipse((cx + bx - rad, cy + by - rad, cx + bx + rad, cy + by + rad), fill=col)
+        pts = []
+        for k in range(20):
+            t = k / 20 * 2 * math.pi
+            ex, ey = math.cos(t) * rad * a_s, math.sin(t) * rad * b_s
+            pts.append((cx + bx + ex * ca - ey * sa, cy + by + ex * sa + ey * ca))
+        d.polygon(pts, fill=col)
     # four-point star sparkle on the ball (spins, grows while escaping)
     spike = sc.ball_r * (1.8 + 1.4 * st.open)
     rot = st.t * 2.0
