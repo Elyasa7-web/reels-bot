@@ -137,6 +137,9 @@ def _draw_overlays(img: Image.Image, st: FrameState, idx: int) -> None:
     if st.outro < 0:
         col = tuple(int(255 * min(1.0, float(v))) for v in _palette(idx)[0])
         effects.progress_bar(img, st.removed / max(1, sc.rings), col)
+    if fx.get("episode") and st.outro < 0:               # series badge: "DAY 12"
+        ImageDraw.Draw(img).text((_G["cx"], _G["h"] * 0.86), f"DAY {fx['episode']}", font=_font(48),
+                                 fill=(225, 225, 235), anchor="mm", stroke_width=3, stroke_fill=(0, 0, 0))
     in_finale = idx >= fx.get("finale_start", 10 ** 9)
     label = effects.finale_label(sc.rings - st.removed, sc.rings, in_finale, st.outro)
     if label:

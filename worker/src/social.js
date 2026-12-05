@@ -9,7 +9,8 @@
 // GitHub Actions asks the Worker to publish after each daily video.
 
 const IG_GRAPH = "https://graph.facebook.com/v27.0";
-const YT_SCOPE = "https://www.googleapis.com/auth/youtube.upload";
+// upload + read-only (view counts of our own Shorts for the stats learning)
+const YT_SCOPE = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly";
 const TT_API = "https://open.tiktokapis.com/v2";
 const TT_SCOPE = "user.info.basic,video.publish";
 const DEFAULT_AUTOPOST = { instagram: true, youtube: true, tiktok: true };
@@ -219,6 +220,19 @@ export async function socialBotApi(action, request, env) {
     });
     const j = await r.json().catch(() => ({}));
     return json(r.ok ? { media_id: j.id } : { error: j.error?.message || r.status }, r.ok ? 200 : 502);
+  }
+  if (action === "social/ig-insights" && request.method === "GET") {
+    // per-Reel numbers for the bot's "what works" learning (needs the insights permission)
+    const ig = await env.KV.get("auth:ig", "json");
+    if (!ig?.token) return json({ skipped: true });
+    const id = new URL(request.url).searchParams.get("id") || "";
+    if (!/^\d{5,30}$/.test(id)) return json({ error: "id?" }, 400);
+    const r = await fetch(`${IG_GRAPH}/${id}/insights?metric=views,reach,saved,shares,likes,comments&access_token=${encodeURIComponent(ig.token)}`);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return json({ error: j.error?.message || r.status }, 502);
+    const out = {};
+    for (const m of j.data || []) out[m.name] = m.values?.[0]?.value ?? m.total_value?.value ?? 0;
+    return json(out);
   }
   if (action === "social/tt-token" && request.method === "GET") {
     // TikTok refresh tokens rotate: store the new one every time

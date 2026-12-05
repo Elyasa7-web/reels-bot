@@ -13,6 +13,7 @@ from pathlib import Path
 
 import cloud_sync
 import social_meta
+import stats
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "output"
@@ -48,7 +49,7 @@ def _asset_id(base: str) -> int | None:
     return None
 
 
-def post_instagram(video_url: str, caption: str) -> None:
+def post_instagram(video_url: str, caption: str) -> str | None:
     res = _bot("POST", "social/ig-create", {"video_url": video_url, "caption": caption})
     if res.get("skipped"):
         print("instagram: not connected / turned off -> skipped")
@@ -64,7 +65,7 @@ def post_instagram(video_url: str, caption: str) -> None:
         if code == "FINISHED":
             pub = _bot("POST", "social/ig-publish", {"id": cid})
             print("instagram: published", pub)
-            return
+            return pub.get("media_id")
         if code in ("ERROR", "EXPIRED"):
             print("instagram: processing failed", st)
             return
@@ -72,7 +73,7 @@ def post_instagram(video_url: str, caption: str) -> None:
 
 
 def post_youtube(path: Path, title: str, description: str, tags: list[str] | None = None,
-                 category: str = "24") -> None:
+                 category: str = "24") -> str | None:
     res = _bot("GET", "social/yt-token")
     if res.get("skipped"):
         print("youtube: not connected / turned off -> skipped")
@@ -97,7 +98,12 @@ def post_youtube(path: Path, title: str, description: str, tags: list[str] | Non
         return
     code, _, raw = _http("PUT", location, path.read_bytes(),
                          {"Authorization": f"Bearer {token}", "Content-Type": "video/mp4"}, timeout=900)
-    print("youtube:", "uploaded" if code in (200, 201) else f"failed {code}", raw[:200] if code not in (200, 201) else json.loads(raw).get("id"))
+    if code not in (200, 201):
+        print("youtube: failed", code, raw[:200])
+        return None
+    vid = json.loads(raw).get("id")
+    print("youtube: uploaded", vid)
+    return vid
 
 
 TT_API = "https://open.tiktokapis.com/v2"
@@ -126,7 +132,7 @@ def _tt(method: str, path: str, token: str, body: dict | None = None) -> dict:
     return data.get("data", {})
 
 
-def post_tiktok(path: Path, caption: str) -> None:
+def post_tiktok(path: Path, caption: str) -> str | None:
     res = _bot("GET", "social/tt-token")
     if res.get("skipped"):
         print("tiktok: not connected / turned off -> skipped")
@@ -160,7 +166,7 @@ def post_tiktok(path: Path, caption: str) -> None:
         st = _tt("POST", "/post/publish/status/fetch/", token, {"publish_id": init["publish_id"]})
         if st.get("status") == "PUBLISH_COMPLETE":
             print(f"tiktok: published ({privacy})")
-            return
+            return init["publish_id"]
         if st.get("status") == "FAILED":
             print("tiktok: failed", st.get("fail_reason"))
             return
@@ -180,18 +186,20 @@ def main() -> None:
         try:
             aid = _asset_id(base)
             if aid:
-                post_instagram(f"{os.environ['WORKER_URL'].rstrip('/')}/pub/v/{aid}.mp4", ig.get("caption", caption))
+                stats.record_post(mp4.name, "instagram", post_instagram(
+                    f"{os.environ['WORKER_URL'].rstrip('/')}/pub/v/{aid}.mp4", ig.get("caption", caption)))
             else:
                 print("instagram: release asset not found -> skipped")
         except Exception as exc:  # noqa: BLE001 — never fail the workflow
             print("instagram error:", exc)
         try:
-            post_youtube(mp4, yt.get("title", f"{hook} #shorts"), yt.get("description", caption),
-                         yt.get("tags"), yt.get("categoryId", "24"))
+            stats.record_post(mp4.name, "youtube", post_youtube(
+                mp4, yt.get("title", f"{hook} #shorts"), yt.get("description", caption),
+                yt.get("tags"), yt.get("categoryId", "24")))
         except Exception as exc:  # noqa: BLE001
             print("youtube error:", exc)
         try:
-            post_tiktok(mp4, tt.get("caption", caption))
+            stats.record_post(mp4.name, "tiktok", post_tiktok(mp4, tt.get("caption", caption)))
         except Exception as exc:  # noqa: BLE001
             print("tiktok error:", exc)
 

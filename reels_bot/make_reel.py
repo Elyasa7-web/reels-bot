@@ -21,6 +21,7 @@ import audio
 import audio_mix
 import broll_auto
 import social_meta
+import stats
 import footage
 import numpy as np
 import selection
@@ -84,7 +85,7 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
         offsets=tuple(offsets.tolist()), gravity=mode_gravity,
     )
     log.info("escape windows: %s", ", ".join(f"{w.start / fps:.1f}-{w.end / fps:.1f}s:{w.rings}" for w in windows))
-    theme = opts.theme or pick.theme or random.choice(list(render.THEMES))
+    theme = opts.theme or pick.theme or stats.weighted_choice(list(render.THEMES), "theme")
     log.info("track=%s speed=%.2f start=%.1fs (song time %.1fs) len=%.1fs rings=%d theme=%s",
              track.name, speed, start, start * speed, seconds, scene.rings, theme)
 
@@ -98,10 +99,12 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
           "bloom_radius": cfg["bloom_radius"] * random.uniform(0.8, 1.3),
           "fps": fps, "footage_strength": cfg.get("footage_strength", 0.9)}
     foot_file = base.with_suffix(".footage.npy")
-    fx["hook"] = random.choice(cfg.get("hook_overlays") or [""])
+    episode = _next_episode(history) if opts.remove_song else None   # daily series number
+    fx["episode"] = episode
+    fx["hook"] = stats.weighted_choice(cfg.get("hook_overlays") or [""], "hook")
     fx["theme2"] = random.choice([t for t in render.THEMES if t != theme])    # drop colour shift
     fx["finale_start"] = windows[-1].start
-    fx["trail"] = random.choice(["comet", "rainbow", "fire", "glow"])
+    fx["trail"] = stats.weighted_choice(["comet", "rainbow", "fire", "glow"], "trail")
     fx["first_state"] = states[0]
     fx["loop_from"] = 0.72                                                   # outro fraction
     auto_dir = ROOT / "broll_auto"
@@ -126,7 +129,7 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
 
     if pick.from_queue_line:
         selection.consume_queue_line(ROOT / "queue.txt", pick.from_queue_line)
-    _write_caption(cfg, base.with_suffix(".txt"), track, speed, scene.rings)
+    _write_caption(cfg, base, track, speed, scene.rings, episode)
     if opts.remove_song and cfg.get("remove_used_songs", True) and os.environ.get("WORKER_URL"):
         import cloud_sync
         cloud_sync.remove_music(track.name)       # never pick this song again
@@ -134,7 +137,8 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     _append_history(history, {"time": stamp, "track": track.name, "video": video.name,
                               "theme": theme, "rings": scene.rings, "speed": speed,
                               "song_start_s": round(start * speed, 2), "hook": fx.get("hook"),
-                              "mode": mode, "trail": fx.get("trail"), "theme2": fx.get("theme2")})
+                              "mode": mode, "trail": fx.get("trail"), "theme2": fx.get("theme2"),
+                              "episode": episode, "seconds": round(seconds, 1)})
     return video
 
 
@@ -199,8 +203,14 @@ def _encode(cfg: dict, scene: Scene, theme: str, feats: dict, fx: dict, states: 
     w, h, fps = cfg["width"], cfg["height"], cfg["fps"]
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{w}x{h}", "-r", str(fps), "-i", "-", "-i", str(audio_file),
-           "-c:v", "libx264", "-preset", "medium", "-crf", str(cfg["crf"]), "-maxrate", MAX_BITRATE, "-bufsize", BUFSIZE, "-pix_fmt", "yuv420p",
-           "-c:a", "aac", "-b:a", "256k", "-shortest", "-movflags", "+faststart", str(video)]
+           # BT.709 conversion + tags: without them platforms guess BT.601 and colours look washed out
+           "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,"
+                  "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv",
+           "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+           "-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-level:v", "4.2",
+           "-crf", str(cfg["crf"]), "-maxrate", MAX_BITRATE, "-bufsize", BUFSIZE,
+           "-g", str(fps // 2), "-bf", "2",                      # keyframe every 0.5 s (platform spec)
+           "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-shortest", "-movflags", "+faststart", str(video)]
     cpus = os.cpu_count() or 2
     # small machines (CI runners) use every core; big desktops keep 2 free and cap RAM use
     workers = cfg["workers"] or max(1, min(8, cpus - 2 if cpus > 8 else cpus))
@@ -224,11 +234,22 @@ def _encode(cfg: dict, scene: Scene, theme: str, feats: dict, fx: dict, states: 
     log.info("done %s in %.0fs", video.name, time.time() - t0)
 
 
-def _write_caption(cfg: dict, path: Path, track: Path, speed: float, rings: int) -> None:
+def _write_caption(cfg: dict, base: Path, track: Path, speed: float, rings: int,
+                   episode: int | None) -> None:
+    """Plain caption (.txt, phone panel) + per-platform titles/captions (.social.json)."""
+    hook = random.choice(cfg["hooks"])
+    genre = broll_auto.genre_tags(track.stem)
     song = track.stem + (" (Sped Up)" if speed != 1.0 else "")
-    tags = " ".join(dict.fromkeys(broll_auto.genre_tags(track.stem) + cfg["hashtags"].split()))
-    text = f"{random.choice(cfg['hooks'])}\n\n🎵 {song}\n{rings} rings\n\n{tags}\n"
-    path.write_text(text, "utf-8")
+    tags = " ".join(dict.fromkeys(genre + cfg["hashtags"].split()))
+    day = f"Day {episode} · " if episode else ""
+    base.with_suffix(".txt").write_text(f"{day}{hook}\n\n🎵 {song}\n{rings} rings\n\n{tags}\n", "utf-8")
+    meta = social_meta.build(hook, track.stem, speed, rings, genre, random.Random(), episode)
+    social_meta.write(base.with_suffix(".social.json"), meta)
+
+
+def _next_episode(history: Path) -> int:
+    items = json.loads(history.read_text("utf-8")) if history.exists() else []
+    return 1 + max([int(h.get("episode") or 0) for h in items] + [0])
 
 
 def _append_history(path: Path, entry: dict) -> None:

@@ -68,26 +68,29 @@ def _yt_tags(song: str, genre_words: list[str]) -> list[str]:
 
 
 def build(hook: str, track_stem: str, speed: float, rings: int,
-          genre_tags: list[str], rnd: random.Random) -> dict:
-    """Return {'instagram': {...}, 'youtube': {...}, 'tiktok': {...}} for one video."""
+          genre_tags: list[str], rnd: random.Random, episode: int | None = None) -> dict:
+    """Return {'instagram': {...}, 'youtube': {...}, 'tiktok': {...}} for one video.
+    `episode` numbers the daily series ("Day 12") so viewers binge the others."""
     song = _song_label(track_stem, speed)
+    day = f"Day {episode} · " if episode else ""
+    yt_hook = hook[:1].upper() + hook[1:]
     genre_words = [t.lstrip("#") for t in genre_tags]
     ig_tags = _dedupe(genre_tags[:2] + BASE_IG)[:IG_MAX_TAGS]
     tt_tags = _dedupe(BASE_TT[:1] + genre_tags[:1] + BASE_TT[1:])[:5]
     yt_hashtags = _dedupe(BASE_YT_HASHTAGS + genre_tags[:2])
     return {
         "instagram": {
-            "caption": f"{hook}\n\n🎵 {song}\n🎯 {rings} rings\n\n{rnd.choice(IG_CTAS)}\n\n{' '.join(ig_tags)}",
+            "caption": f"{day}{hook}\n\n🎵 {song}\n🎯 {rings} rings\n\n{rnd.choice(IG_CTAS)}\n\n{' '.join(ig_tags)}",
         },
         "youtube": {
-            "title": _fit_title(hook[:1].upper() + hook[1:], song),
+            "title": _fit_title(f"Day {episode}: {yt_hook}" if episode else yt_hook, song),
             "description": (f"{hook}\n\n🎵 Song: {song}\n🎯 Rings: {rings}\n\n{rnd.choice(YT_CTAS)}\n\n"
                             f"{' '.join(yt_hashtags)}"),
             "tags": _yt_tags(song, genre_words),
             "categoryId": "24",                          # Entertainment
         },
         "tiktok": {
-            "caption": f"{hook} 🎵 {song} — {rnd.choice(TT_CTAS)} {' '.join(tt_tags)}"[:2200],
+            "caption": f"{day}{hook} 🎵 {song} — {rnd.choice(TT_CTAS)} {' '.join(tt_tags)}"[:2200],
         },
     }
 

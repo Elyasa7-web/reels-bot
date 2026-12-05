@@ -16,7 +16,7 @@ on:
         description: "Başlangıç, ör. 1:05 (boş = otomatik)"
         default: ""
       seconds:
-        description: "Süre sn (boş = 45-60 rastgele)"
+        description: "Süre sn (boş = 30-40 rastgele)"
         default: ""
       footage:
         description: "Arka plan görüntüsü ekle (true/false)"
@@ -65,6 +65,10 @@ jobs:
 
       - name: Pull music and state from Cloudflare
         run: python cloud_sync.py pull
+
+      - name: Refresh view counts of earlier posts (bot learns what works)
+        continue-on-error: true
+        run: python stats.py
 
       - name: Render videos
         run: |
