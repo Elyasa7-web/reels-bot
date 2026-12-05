@@ -116,12 +116,12 @@ progress{width:100%;height:8px;margin-top:8px}
       <details style="margin-top:10px"><summary class="meta">Instagram kurulumu</summary>
         <div class="meta">1) developers.facebook.com → uygulama oluştur → "Instagram API with Instagram Login" ekle<br>2) Redirect URI olarak şunu ekle:<br><code id="igRedir"></code><br>3) App ID ve App Secret'ı buraya yapıştır → Kaydet → <b>Instagram ile bağlan</b></div>
         <input id="igId" placeholder="Instagram App ID"><input id="igSec" type="password" placeholder="Instagram App Secret" style="margin-top:6px">
-        <div class="row"><button id="igSave">Kaydet</button><a class="btn primary" href="/api/oauth/instagram/start">Instagram ile bağlan</a></div>
+        <div class="row"><button id="igSave">Kaydet</button><button class="primary" id="igConnect">Instagram ile bağlan</button></div>
       </details>
       <details style="margin-top:10px"><summary class="meta">YouTube kurulumu</summary>
         <div class="meta">1) console.cloud.google.com → proje → "YouTube Data API v3"ü etkinleştir<br>2) OAuth izin ekranı (External) → kendi Gmail'ini test kullanıcısı ekle<br>3) Kimlik bilgisi → OAuth istemci (Web) → Yetkili yönlendirme URI:<br><code id="ytRedir"></code><br>4) Client ID ve Secret'ı buraya yapıştır → Kaydet → <b>YouTube ile bağlan</b></div>
         <input id="ytId" placeholder="...apps.googleusercontent.com"><input id="ytSec" type="password" placeholder="Client Secret" style="margin-top:6px">
-        <div class="row"><button id="ytSave">Kaydet</button><a class="btn primary" href="/api/oauth/youtube/start">YouTube ile bağlan</a></div>
+        <div class="row"><button id="ytSave">Kaydet</button><button class="primary" id="ytConnect">YouTube ile bağlan</button></div>
       </details>
     </div>
     <div class="card">
@@ -338,6 +338,19 @@ const saveApp = (platform, id, sec) => async () => {
   } catch (e) { toast(e.message); }
 };
 $("#igSave").onclick = saveApp("instagram", "#igId", "#igSec");
+// "Connect" saves the typed ID/secret first (if any), then goes to the consent screen
+const connect = (platform, id, sec) => async () => {
+  try {
+    if ($(id).value.trim() || $(sec).value.trim()) {
+      await api("social/app", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ platform, appId: $(id).value.trim(), appSecret: $(sec).value.trim() }) });
+    }
+    const s = await api("social");
+    if (!s[platform].appSet) return toast("Önce ID ve Secret kutularını doldur");
+    location.href = "/api/oauth/" + platform + "/start";
+  } catch (e) { toast(e.message); }
+};
+$("#igConnect").onclick = connect("instagram", "#igId", "#igSec");
+$("#ytConnect").onclick = connect("youtube", "#ytId", "#ytSec");
 $("#ytSave").onclick = saveApp("youtube", "#ytId", "#ytSec");
 
 async function loadSchedule() {
