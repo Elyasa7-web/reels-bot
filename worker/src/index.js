@@ -7,6 +7,7 @@
 //  - /api/cron/run cron-job.org trigger (08:00-08:20 window, once per day)
 import { PANEL_HTML } from "./panel.js";
 import { refreshInstagram, socialBotApi, socialPanelApi } from "./social.js";
+import { legalPages } from "./legal.js";
 
 const SESSION_DAYS = 30;
 const KV_MAX = 25 * 1024 * 1024;
@@ -20,6 +21,8 @@ export default {
       if (url.pathname === "/" || url.pathname === "/index.html") {
         return new Response(PANEL_HTML, { headers: { "content-type": "text/html; charset=utf-8" } });
       }
+      const legal = await legalPages(url, env);
+      if (legal) return legal;
       if (url.pathname.startsWith("/api/bot/")) return await botApi(request, env, url);
       if (url.pathname === "/api/cron/run") return await cronRun(request, env);
       // public, read-only video URL (Instagram fetches the Reel from here)
@@ -444,6 +447,12 @@ async function panelApi(request, env, url) {
     return dispatch(env, { ...body, remove_song: "false" });
   }
   if (path === "runs" && method === "GET") return listRuns(env);
+  if (path === "footage" && method === "GET") return json({ on: (await env.KV.get("settings:footage")) === "true" });
+  if (path === "footage" && method === "PUT") {
+    const b = await request.json().catch(() => ({}));
+    await env.KV.put("settings:footage", b.on ? "true" : "false");
+    return json({ ok: true, on: Boolean(b.on) });
+  }
   return json({ error: "not found" }, 404);
 }
 
@@ -477,7 +486,9 @@ async function cronRun(request, env) {
 async function dispatch(env, body) {
   if (!(await githubToken(env))) return json({ error: "Önce GitHub bağlantısını kur" }, 400);
   const inputs = {};
-  for (const k of ["count", "song", "start", "seconds", "remove_song"]) {
+  // "Görüntü ekle" tick in the panel applies to every run (daily and manual)
+  body = { ...body, footage: (await env.KV.get("settings:footage")) === "true" ? "true" : "false" };
+  for (const k of ["count", "song", "start", "seconds", "remove_song", "footage"]) {
     if (body[k] !== undefined && body[k] !== "") inputs[k] = String(body[k]).slice(0, 120);
   }
   if (inputs.count && !/^[1-5]$/.test(inputs.count)) return json({ error: "Adet 1-5 olmalı" }, 400);

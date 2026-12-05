@@ -1,6 +1,6 @@
 name: Daily reels
 
-# Zamanlama cron-job.org'dan gelir (her gün 08:00 Türkiye):
+# Zamanlama cron-job.org'dan gelir (paneldeki saatler, Türkiye saati):
 #   cron-job.org → Worker /api/cron/run → bu workflow (workflow_dispatch)
 # Paneldeki "Şimdi üret" butonu da aynı yolu kullanır.
 on:
@@ -18,6 +18,9 @@ on:
       seconds:
         description: "Süre sn (boş = 45-60 rastgele)"
         default: ""
+      footage:
+        description: "Arka plan görüntüsü ekle (true/false)"
+        default: "false"
       remove_song:
         description: "Kullanılan şarkıyı listeden sil (sadece günlük 08:00 üretimi: true)"
         default: "false"
@@ -41,6 +44,7 @@ jobs:
       IN_START: ${{ github.event.inputs.start }}
       IN_SECONDS: ${{ github.event.inputs.seconds }}
       IN_REMOVE: ${{ github.event.inputs.remove_song || 'false' }}
+      IN_FOOTAGE: ${{ github.event.inputs.footage || 'false' }}
     defaults:
       run:
         working-directory: reels_bot
@@ -69,6 +73,7 @@ jobs:
           [ -n "$IN_START" ] && args+=(--start "$IN_START")
           [ -n "$IN_SECONDS" ] && args+=(--seconds "$IN_SECONDS")
           [ "$IN_REMOVE" = "true" ] && args+=(--remove-song)
+          [ "$IN_FOOTAGE" = "true" ] && args+=(--footage)
           python make_reel.py "${args[@]}"
 
       - name: Publish videos to GitHub Releases (phone panel reads them)
@@ -85,7 +90,7 @@ jobs:
             echo "published $base"
           done
 
-      - name: Post to Instagram Reels + YouTube Shorts (daily runs only)
+      - name: Post to Instagram, YouTube Shorts, TikTok (daily runs only)
         if: success() && env.IN_REMOVE == 'true'
         continue-on-error: true
         env:

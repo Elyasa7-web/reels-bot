@@ -5,10 +5,14 @@
 //   Instagram: "Instagram API with Unified Login" (Facebook Login for Business
 //              configuration → Business Integration System User token, never expires)
 //   YouTube:   Data API v3, scope youtube.upload
+//   TikTok:    Content Posting API (Direct Post), scope video.publish
 // GitHub Actions asks the Worker to publish after each daily video.
 
 const IG_GRAPH = "https://graph.facebook.com/v27.0";
 const YT_SCOPE = "https://www.googleapis.com/auth/youtube.upload";
+const TT_API = "https://open.tiktokapis.com/v2";
+const TT_SCOPE = "user.info.basic,video.publish";
+const DEFAULT_AUTOPOST = { instagram: true, youtube: true, tiktok: true };
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
@@ -16,13 +20,15 @@ const json = (data, status = 200) =>
 const redirectUri = (url, platform) => `${url.origin}/api/oauth/${platform}/callback`;
 
 export async function socialStatus(env) {
-  const [ig, yt, cfg] = await Promise.all([
-    env.KV.get("auth:ig", "json"), env.KV.get("auth:yt", "json"), env.KV.get("settings:autopost", "json"),
+  const [ig, yt, tt, cfg] = await Promise.all([
+    env.KV.get("auth:ig", "json"), env.KV.get("auth:yt", "json"), env.KV.get("auth:tt", "json"),
+    env.KV.get("settings:autopost", "json"),
   ]);
   return {
     instagram: { appSet: Boolean(ig?.appId && ig?.appSecret && ig?.configId), connected: Boolean(ig?.token), username: ig?.username || null },
     youtube: { appSet: Boolean(yt?.clientId), connected: Boolean(yt?.refresh), channel: yt?.channel || null },
-    autopost: cfg || { instagram: true, youtube: true },
+    tiktok: { appSet: Boolean(tt?.clientKey && tt?.clientSecret), connected: Boolean(tt?.refresh), username: tt?.username || null },
+    autopost: { ...DEFAULT_AUTOPOST, ...(cfg || {}) },
   };
 }
 
@@ -47,17 +53,24 @@ export async function socialPanelApi(path, request, env, url) {
       }
       const cur = (await env.KV.get("auth:yt", "json")) || {};
       await env.KV.put("auth:yt", JSON.stringify({ ...cur, clientId: b.appId, clientSecret: b.appSecret }));
+    } else if (b.platform === "tiktok") {
+      const cur = (await env.KV.get("auth:tt", "json")) || {};
+      const clientKey = (b.appId || cur.clientKey || "").trim(), clientSecret = (b.appSecret || cur.clientSecret || "").trim();
+      if (!/^[A-Za-z0-9]{8,40}$/.test(clientKey) || !clientSecret) return json({ error: "TikTok Client Key / Secret eksik" }, 400);
+      await env.KV.put("auth:tt", JSON.stringify({ ...cur, clientKey, clientSecret }));
     } else return json({ error: "platform?" }, 400);
     return json({ ok: true });
   }
   if (path === "social/autopost" && method === "PUT") {
     const b = await request.json().catch(() => ({}));
-    await env.KV.put("settings:autopost", JSON.stringify({ instagram: Boolean(b.instagram), youtube: Boolean(b.youtube) }));
+    await env.KV.put("settings:autopost", JSON.stringify({
+      instagram: Boolean(b.instagram), youtube: Boolean(b.youtube), tiktok: b.tiktok === undefined ? true : Boolean(b.tiktok),
+    }));
     return json({ ok: true });
   }
   if (path === "social/disconnect" && method === "POST") {
     const b = await request.json().catch(() => ({}));
-    const key = b.platform === "instagram" ? "auth:ig" : b.platform === "youtube" ? "auth:yt" : null;
+    const key = { instagram: "auth:ig", youtube: "auth:yt", tiktok: "auth:tt" }[b.platform] || null;
     if (!key) return json({ error: "platform?" }, 400);
     const cur = (await env.KV.get(key, "json")) || {};
     delete cur.token; delete cur.refresh; delete cur.userId; delete cur.username; delete cur.channel;
@@ -89,7 +102,21 @@ export async function socialPanelApi(path, request, env, url) {
     u.searchParams.set("prompt", "consent");
     return Response.redirect(u.toString(), 302);
   }
+  if (path === "oauth/tiktok/start") {
+    const tt = await env.KV.get("auth:tt", "json");
+    if (!tt?.clientKey) return new Response("Önce TikTok Client Key/Secret kaydet.", { status: 400 });
+    const state = crypto.randomUUID();                        // anti-CSRF, checked in the callback
+    await env.KV.put(`oauth:tt:${state}`, "1", { expirationTtl: 900 });
+    const u = new URL("https://www.tiktok.com/v2/auth/authorize/");
+    u.searchParams.set("client_key", tt.clientKey);
+    u.searchParams.set("response_type", "code");
+    u.searchParams.set("scope", TT_SCOPE);
+    u.searchParams.set("redirect_uri", redirectUri(url, "tiktok"));
+    u.searchParams.set("state", state);
+    return Response.redirect(u.toString(), 302);
+  }
   // ---- OAuth callbacks (the owner's browser comes back here, still logged in)
+  if (path === "oauth/tiktok/callback") return ttCallback(env, url);
   if (path === "oauth/instagram/callback") return igCallback(env, url);
   if (path === "oauth/youtube/callback") return ytCallback(env, url);
   return null;
@@ -119,6 +146,32 @@ async function igCallback(env, url) {
   return done(`✅ Instagram bağlandı${pick.username ? " (@" + pick.username + ")" : ""}. Günlük videolar otomatik paylaşılacak.`);
 }
 
+async function ttToken(tt, params) {
+  const r = await fetch(`${TT_API}/oauth/token/`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_key: tt.clientKey, client_secret: tt.clientSecret, ...params }),
+  });
+  return r.json().catch(() => ({}));
+}
+
+async function ttCallback(env, url) {
+  const code = url.searchParams.get("code");
+  const state = url.searchParams.get("state") || "";
+  const tt = (await env.KV.get("auth:tt", "json")) || {};
+  if (!code || !tt.clientKey) return done("❌ TikTok bağlantısı iptal edildi: " + (url.searchParams.get("error_description") || ""));
+  if (!(await env.KV.get(`oauth:tt:${state}`))) return done("❌ Bağlantı süresi doldu, panelden tekrar dene.");
+  await env.KV.delete(`oauth:tt:${state}`);
+  const tok = await ttToken(tt, { code, grant_type: "authorization_code", redirect_uri: redirectUri(url, "tiktok") });
+  if (!tok.refresh_token) return done("❌ TikTok token alınamadı: " + (tok.error_description || tok.error || "?"));
+  const info = await (await fetch(`${TT_API}/post/publish/creator_info/query/`, {
+    method: "POST", headers: { authorization: `Bearer ${tok.access_token}`, "content-type": "application/json; charset=UTF-8" },
+  })).json().catch(() => ({}));
+  const username = info?.data?.creator_username || null;
+  await env.KV.put("auth:tt", JSON.stringify({ ...tt, refresh: tok.refresh_token, openId: tok.open_id, username }));
+  return done(`✅ TikTok bağlandı${username ? " (@" + username + ")" : ""}. Günlük videolar otomatik yüklenecek.`);
+}
+
 async function ytCallback(env, url) {
   const code = url.searchParams.get("code");
   const yt = (await env.KV.get("auth:yt", "json")) || {};
@@ -142,7 +195,7 @@ export async function refreshInstagram() {}
 
 // ------------------------------------------------------------------ bot (GitHub Actions) routes
 export async function socialBotApi(action, request, env) {
-  const cfg = (await env.KV.get("settings:autopost", "json")) || { instagram: true, youtube: true };
+  const cfg = { ...DEFAULT_AUTOPOST, ...((await env.KV.get("settings:autopost", "json")) || {}) };
   if (action === "social/ig-create" && request.method === "POST") {
     const ig = await env.KV.get("auth:ig", "json");
     if (!cfg.instagram || !ig?.token) return json({ skipped: true });
@@ -166,6 +219,15 @@ export async function socialBotApi(action, request, env) {
     });
     const j = await r.json().catch(() => ({}));
     return json(r.ok ? { media_id: j.id } : { error: j.error?.message || r.status }, r.ok ? 200 : 502);
+  }
+  if (action === "social/tt-token" && request.method === "GET") {
+    // TikTok refresh tokens rotate: store the new one every time
+    const tt = await env.KV.get("auth:tt", "json");
+    if (!cfg.tiktok || !tt?.refresh) return json({ skipped: true });
+    const tok = await ttToken(tt, { grant_type: "refresh_token", refresh_token: tt.refresh });
+    if (!tok.access_token) return json({ error: tok.error_description || tok.error || "refresh failed" }, 502);
+    await env.KV.put("auth:tt", JSON.stringify({ ...tt, refresh: tok.refresh_token || tt.refresh }));
+    return json({ access_token: tok.access_token });
   }
   if (action === "social/yt-token" && request.method === "GET") {
     const yt = await env.KV.get("auth:yt", "json");

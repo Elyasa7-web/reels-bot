@@ -1,4 +1,4 @@
-"""Post the videos made in this run to Instagram Reels and YouTube Shorts.
+"""Post the videos made in this run to Instagram Reels, YouTube Shorts and TikTok.
 
 Runs in GitHub Actions after the videos are published as releases, only for the
 scheduled daily runs. The Worker holds the account tokens (connected once in the
@@ -100,6 +100,73 @@ def post_youtube(path: Path, title: str, description: str, tags: list[str] | Non
     print("youtube:", "uploaded" if code in (200, 201) else f"failed {code}", raw[:200] if code not in (200, 201) else json.loads(raw).get("id"))
 
 
+TT_API = "https://open.tiktokapis.com/v2"
+MB = 1024 * 1024
+TT_CHUNK = 10 * MB
+# most public first; unaudited TikTok apps only get private options until TikTok approves the app
+TT_PRIVACY_PREF = ["PUBLIC_TO_EVERYONE", "FOLLOWER_OF_CREATOR", "MUTUAL_FOLLOW_FRIENDS", "SELF_ONLY"]
+
+
+def tiktok_chunks(size: int, chunk: int = TT_CHUNK) -> list[tuple[int, int]]:
+    """(first_byte, last_byte) ranges per TikTok's rules: files < 5 MB go whole; otherwise
+    floor(size/chunk) chunks and the last one takes the remainder (allowed up to 128 MB)."""
+    if size < 5 * MB:
+        return [(0, size - 1)]
+    count = max(1, size // chunk)
+    ranges = [(i * chunk, (i + 1) * chunk - 1) for i in range(count - 1)]
+    return ranges + [((count - 1) * chunk, size - 1)]
+
+
+def _tt(method: str, path: str, token: str, body: dict | None = None) -> dict:
+    code, _, raw = _http(method, f"{TT_API}{path}", json.dumps(body or {}).encode(),
+                         {"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8"})
+    data = json.loads(raw or b"{}")
+    if code != 200 or data.get("error", {}).get("code", "ok") != "ok":
+        raise RuntimeError(f"tiktok {path} {code}: {data.get('error')}")
+    return data.get("data", {})
+
+
+def post_tiktok(path: Path, caption: str) -> None:
+    res = _bot("GET", "social/tt-token")
+    if res.get("skipped"):
+        print("tiktok: not connected / turned off -> skipped")
+        return
+    token = res.get("access_token")
+    if not token:
+        print("tiktok: no token", res)
+        return
+    info = _tt("POST", "/post/publish/creator_info/query/", token)
+    options = info.get("privacy_level_options") or ["SELF_ONLY"]
+    privacy = next((p for p in TT_PRIVACY_PREF if p in options), options[0])
+    size = path.stat().st_size
+    ranges = tiktok_chunks(size)
+    init = _tt("POST", "/post/publish/video/init/", token, {
+        "post_info": {"title": caption[:2200], "privacy_level": privacy,
+                      "disable_comment": False, "disable_duet": False, "disable_stitch": False,
+                      "video_cover_timestamp_ms": 1000},
+        "source_info": {"source": "FILE_UPLOAD", "video_size": size,
+                        "chunk_size": ranges[0][1] - ranges[0][0] + 1, "total_chunk_count": len(ranges)},
+    })
+    with path.open("rb") as f:
+        for first, last in ranges:
+            f.seek(first)
+            code, _, raw = _http("PUT", init["upload_url"], f.read(last - first + 1), {
+                "Content-Type": "video/mp4", "Content-Range": f"bytes {first}-{last}/{size}"}, timeout=600)
+            if code not in (201, 206):
+                print("tiktok: upload failed", code, raw[:200])
+                return
+    for _ in range(30):                                  # TikTok processes + moderates the video
+        time.sleep(10)
+        st = _tt("POST", "/post/publish/status/fetch/", token, {"publish_id": init["publish_id"]})
+        if st.get("status") == "PUBLISH_COMPLETE":
+            print(f"tiktok: published ({privacy})")
+            return
+        if st.get("status") == "FAILED":
+            print("tiktok: failed", st.get("fail_reason"))
+            return
+    print(f"tiktok: uploaded ({privacy}), still processing")
+
+
 def main() -> None:
     for mp4 in sorted(OUT.glob("*.mp4")):
         base = mp4.stem
@@ -108,6 +175,7 @@ def main() -> None:
         meta = social_meta.read(OUT / f"{base}.social.json") or {}
         ig = meta.get("instagram", {})
         yt = meta.get("youtube", {})
+        tt = meta.get("tiktok", {})
         print(f"== {base}")
         try:
             aid = _asset_id(base)
@@ -122,6 +190,10 @@ def main() -> None:
                          yt.get("tags"), yt.get("categoryId", "24"))
         except Exception as exc:  # noqa: BLE001
             print("youtube error:", exc)
+        try:
+            post_tiktok(mp4, tt.get("caption", caption))
+        except Exception as exc:  # noqa: BLE001
+            print("tiktok error:", exc)
 
 
 if __name__ == "__main__":

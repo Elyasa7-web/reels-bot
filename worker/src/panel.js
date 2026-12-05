@@ -112,6 +112,8 @@ progress{width:100%;height:8px;margin-top:8px}
           <label style="margin:0"><input type="checkbox" id="igOn" style="width:auto"> açık</label></div>
         <div><span>▶️ <b>YouTube Shorts</b><br><small class="meta" id="ytStat">…</small></span>
           <label style="margin:0"><input type="checkbox" id="ytOn" style="width:auto"> açık</label></div>
+        <div><span>🎵 <b>TikTok</b><br><small class="meta" id="ttStat">…</small></span>
+          <label style="margin:0"><input type="checkbox" id="ttOn" style="width:auto"> açık</label></div>
       </div>
       <details style="margin-top:10px"><summary class="meta">Instagram kurulumu</summary>
         <div class="meta">1) developers.facebook.com → uygulama → Instagram API → "API setup with Unified login" → Create new configuration<br>2) Redirect URL olarak şunu kaydet:<br><code id="igRedir"></code><br>3) Meta App ID, Configuration ID ve App Secret'ı (Ayarlar → Temel) buraya yapıştır → <b>Instagram ile bağlan</b></div>
@@ -123,6 +125,11 @@ progress{width:100%;height:8px;margin-top:8px}
         <input id="ytId" placeholder="...apps.googleusercontent.com"><input id="ytSec" type="password" placeholder="Client Secret" style="margin-top:6px">
         <div class="row"><button id="ytSave">Kaydet</button><button class="primary" id="ytConnect">YouTube ile bağlan</button></div>
       </details>
+      <details style="margin-top:10px"><summary class="meta">TikTok kurulumu</summary>
+        <div class="meta">1) developers.tiktok.com → Manage apps → uygulama oluştur → "Login Kit" + "Content Posting API" (Direct Post açık) ekle<br>2) Redirect URI:<br><code id="ttRedir"></code><br>3) Client Key ve Client Secret'ı buraya yapıştır → <b>TikTok ile bağlan</b><br>Not: TikTok uygulamayı onaylayana kadar videolar sadece gizli olarak yüklenir.</div>
+        <input id="ttId" placeholder="Client Key"><input id="ttSec" type="password" placeholder="Client Secret" style="margin-top:6px">
+        <div class="row"><button id="ttSave">Kaydet</button><button class="primary" id="ttConnect">TikTok ile bağlan</button></div>
+      </details>
     </div>
     <div class="card">
       <b>⏰ Otomatik üretim saatleri</b>
@@ -132,8 +139,12 @@ progress{width:100%;height:8px;margin-top:8px}
       <div class="row"><button id="schSave" class="primary">Kaydet</button></div>
     </div>
     <div class="card">
+      <label style="margin:0;display:flex;gap:10px;align-items:center"><input type="checkbox" id="footOn" style="width:auto"> <b>🎞️ Görüntü ekle</b></label>
+      <div class="meta">İşaretliyse halkalar kırılırken arka planda şarkıya uygun video görüntüleri (Pexels/Pixabay) görünür. İşaretli değilse sade arka plan. Tüm videolara (günlük + elle) uygulanır.</div>
+    </div>
+    <div class="card">
       <b>Şimdi video üret</b>
-      <div class="meta">Her gün 08:00'de otomatik 2 video üretilir. Buradan ekstra üretebilirsin (~15 dk/video).</div>
+      <div class="meta">Otomatik üretim yukarıdaki saatlerde yapılır. Buradan ekstra test videosu üretebilirsin (~15 dk/video, paylaşılmaz).</div>
       <label>Adet</label><input id="rCount" type="number" min="1" max="5" value="1">
       <label>Şarkı (boş = kuyruk / rastgele)</label><input id="rSong" placeholder="ör. stressed out">
       <label>Başlangıç (boş = otomatik nakarat)</label><input id="rStart" placeholder="ör. 1:05">
@@ -325,12 +336,15 @@ async function loadSocial() {
   const s = await api("social");
   $("#igRedir").textContent = location.origin + "/api/oauth/instagram/callback";
   $("#ytRedir").textContent = location.origin + "/api/oauth/youtube/callback";
+  $("#ttRedir").textContent = location.origin + "/api/oauth/tiktok/callback";
+  $("#ttStat").textContent = s.tiktok.connected ? "✅ bağlı" + (s.tiktok.username ? " @" + s.tiktok.username : "") : s.tiktok.appSet ? "🔗 'TikTok ile bağlan'a bas" : "❌ kurulmadı";
+  $("#ttOn").checked = s.autopost.tiktok !== false;
   $("#igStat").textContent = s.instagram.connected ? "✅ bağlı" + (s.instagram.username ? " @" + s.instagram.username : "") : s.instagram.appSet ? "🔗 'Instagram ile bağlan'a bas" : "❌ kurulmadı";
   $("#ytStat").textContent = s.youtube.connected ? "✅ bağlı" : s.youtube.appSet ? "🔗 'YouTube ile bağlan'a bas" : "❌ kurulmadı";
   $("#igOn").checked = s.autopost.instagram; $("#ytOn").checked = s.autopost.youtube;
 }
-const saveAuto = () => api("social/autopost", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ instagram: $("#igOn").checked, youtube: $("#ytOn").checked }) }).then(() => toast("Kaydedildi"));
-$("#igOn").onchange = saveAuto; $("#ytOn").onchange = saveAuto;
+const saveAuto = () => api("social/autopost", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ instagram: $("#igOn").checked, youtube: $("#ytOn").checked, tiktok: $("#ttOn").checked }) }).then(() => toast("Kaydedildi"));
+$("#igOn").onchange = saveAuto; $("#ytOn").onchange = saveAuto; $("#ttOn").onchange = saveAuto;
 // Instagram also sends the Unified-login configuration id
 const appBody = (platform, id, sec) => JSON.stringify({
   platform, appId: $(id).value.trim(), appSecret: $(sec).value.trim(),
@@ -357,6 +371,8 @@ const connect = (platform, id, sec) => async () => {
 $("#igConnect").onclick = connect("instagram", "#igId", "#igSec");
 $("#ytConnect").onclick = connect("youtube", "#ytId", "#ytSec");
 $("#ytSave").onclick = saveApp("youtube", "#ytId", "#ytSec");
+$("#ttSave").onclick = saveApp("tiktok", "#ttId", "#ttSec");
+$("#ttConnect").onclick = connect("tiktok", "#ttId", "#ttSec");
 
 async function loadSchedule() {
   const s = await api("schedule");
@@ -371,6 +387,7 @@ $("#schSave").onclick = async () => {
 
 async function loadRuns() {
   loadSchedule().catch(() => {});
+  loadFootage().catch(() => {});
   loadSocial().catch(() => {});
   const { runs, disabled, error } = await api("runs");
   const icon = (r) => r.status !== "completed" ? "⏳" : r.conclusion === "success" ? "✅" : "❌";
@@ -378,6 +395,13 @@ async function loadRuns() {
     : error ? '<div class="empty">' + esc(error) + "</div>"
     : runs.map((r) => \`<div><span>\${icon(r)} \${new Date(r.created).toLocaleString("tr-TR")}<br><small class="meta">\${esc(r.event === "workflow_dispatch" ? "tetiklendi" : r.event)} · \${esc(r.conclusion || r.status)}</small></span><a class="btn" href="\${esc(r.url)}" target="_blank" rel="noopener">Detay</a></div>\`).join("") || '<div class="empty">Henüz çalışma yok.</div>';
 }
+async function loadFootage() { $("#footOn").checked = (await api("footage")).on; }
+$("#footOn").onchange = async () => {
+  try {
+    await api("footage", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ on: $("#footOn").checked }) });
+    toast($("#footOn").checked ? "Görüntü eklenecek" : "Görüntü eklenmeyecek");
+  } catch (e) { toast(e.message); }
+};
 $("#runBtn").onclick = async () => {
   const body = { count: $("#rCount").value, song: $("#rSong").value.trim(), start: $("#rStart").value.trim(), seconds: $("#rSec").value };
   try { await api("run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); toast("Başlatıldı! ~15 dk/video sonra Videolar'da."); setTimeout(loadRuns, 4000); }

@@ -37,7 +37,7 @@
   "bloom_radius": 6,
   "break_rate_min": 60,
   "break_rate_max": 110,
-  "footage": true,
+  "footage": false,
   "footage_strength": 0.9,
   "auto_broll": true,
   "auto_broll_clips": 10,

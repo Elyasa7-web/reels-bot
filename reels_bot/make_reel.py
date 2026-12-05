@@ -27,6 +27,10 @@ import selection
 import render
 from sim import Scene, Window, build_offsets, plan_windows, simulate
 
+# Top quality: crf 16 capped at 20 Mbps (Instagram's Reels limit is 25 Mbps / 300 MB,
+# TikTok 4 GB, YouTube far more) - a 60 s reel is ~110-150 MB, within every limit.
+MAX_BITRATE, BUFSIZE = "20M", "40M"
+
 ROOT = Path(__file__).resolve().parent
 log = logging.getLogger("reels_bot")
 
@@ -101,7 +105,7 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     fx["first_state"] = states[0]
     fx["loop_from"] = 0.72                                                   # outro fraction
     auto_dir = ROOT / "broll_auto"
-    if cfg.get("footage", True):
+    if opts.footage:                          # B-roll only when "Görüntü ekle" is ticked
         clips = footage.list_clips(ROOT / "broll")
         if cfg.get("auto_broll", True):
             energy = float(np.clip(np.mean(feats["env"]), 0, 1))
@@ -191,7 +195,7 @@ def _encode(cfg: dict, scene: Scene, theme: str, feats: dict, fx: dict, states: 
     w, h, fps = cfg["width"], cfg["height"], cfg["fps"]
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{w}x{h}", "-r", str(fps), "-i", "-", "-i", str(audio_file),
-           "-c:v", "libx264", "-preset", "medium", "-crf", str(cfg["crf"]), "-maxrate", "20M", "-bufsize", "40M", "-pix_fmt", "yuv420p",
+           "-c:v", "libx264", "-preset", "medium", "-crf", str(cfg["crf"]), "-maxrate", MAX_BITRATE, "-bufsize", BUFSIZE, "-pix_fmt", "yuv420p",
            "-c:a", "aac", "-b:a", "256k", "-shortest", "-movflags", "+faststart", str(video)]
     cpus = os.cpu_count() or 2
     # small machines (CI runners) use every core; big desktops keep 2 free and cap RAM use
@@ -237,6 +241,8 @@ def main() -> None:
     ap.add_argument("--song", help="şarkı adı (parçası yeter) veya dosya yolu")
     ap.add_argument("--start", help="şarkının başlangıç noktası, ör. 1:05 veya 65")
     ap.add_argument("--speed", type=float, help="1.0 = normal, 1.18 = sped up")
+    ap.add_argument("--footage", action="store_true",
+                    help="halkalarda arka plan görüntüsü (B-roll) göster; varsayılan kapalı")
     ap.add_argument("--remove-song", action="store_true",
                     help="kullanılan şarkıyı listeden sil (sadece günlük otomatik üretim)")
     args = ap.parse_args()
