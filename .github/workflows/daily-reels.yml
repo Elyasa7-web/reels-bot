@@ -18,6 +18,9 @@ on:
       seconds:
         description: "Süre sn (boş = 45-60 rastgele)"
         default: ""
+      remove_song:
+        description: "Kullanılan şarkıyı listeden sil (sadece günlük 08:00 üretimi: true)"
+        default: "false"
 
 permissions:
   contents: write      # create releases with the videos
@@ -37,6 +40,7 @@ jobs:
       IN_SONG: ${{ github.event.inputs.song }}
       IN_START: ${{ github.event.inputs.start }}
       IN_SECONDS: ${{ github.event.inputs.seconds }}
+      IN_REMOVE: ${{ github.event.inputs.remove_song || 'false' }}
     defaults:
       run:
         working-directory: reels_bot
@@ -64,6 +68,7 @@ jobs:
           [ -n "$IN_SONG" ] && args+=(--song "$IN_SONG")
           [ -n "$IN_START" ] && args+=(--start "$IN_START")
           [ -n "$IN_SECONDS" ] && args+=(--seconds "$IN_SECONDS")
+          [ "$IN_REMOVE" = "true" ] && args+=(--remove-song)
           python make_reel.py "${args[@]}"
 
       - name: Publish videos to GitHub Releases (phone panel reads them)

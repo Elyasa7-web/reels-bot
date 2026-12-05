@@ -418,7 +418,11 @@ async function panelApi(request, env, url) {
     await env.KV.put(STATE_KEYS[path], text);
     return json({ ok: true });
   }
-  if (path === "run" && method === "POST") return dispatch(env, await request.json().catch(() => ({})));
+  if (path === "run" && method === "POST") {
+    // manual / test runs from the panel never remove the song from the list
+    const body = await request.json().catch(() => ({}));
+    return dispatch(env, { ...body, remove_song: "false" });
+  }
   if (path === "runs" && method === "GET") return listRuns(env);
   return json({ error: "not found" }, 404);
 }
@@ -439,13 +443,13 @@ async function cronRun(request, env) {
   const dayKey = `cron:${istanbul.toISOString().slice(0, 10)}`;
   if (await env.KV.get(dayKey)) return json({ ok: false, skipped: "already ran today" }, 200);
   await env.KV.put(dayKey, now.toISOString(), { expirationTtl: 3 * 86400 });
-  return dispatch(env, { count: env.DAILY_COUNT || "2" });
+  return dispatch(env, { count: env.DAILY_COUNT || "2", remove_song: "true" });
 }
 
 async function dispatch(env, body) {
   if (!(await githubToken(env))) return json({ error: "Önce GitHub bağlantısını kur" }, 400);
   const inputs = {};
-  for (const k of ["count", "song", "start", "seconds"]) {
+  for (const k of ["count", "song", "start", "seconds", "remove_song"]) {
     if (body[k] !== undefined && body[k] !== "") inputs[k] = String(body[k]).slice(0, 120);
   }
   if (inputs.count && !/^[1-5]$/.test(inputs.count)) return json({ error: "Adet 1-5 olmalı" }, 400);

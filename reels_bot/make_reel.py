@@ -115,7 +115,7 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     if pick.from_queue_line:
         selection.consume_queue_line(ROOT / "queue.txt", pick.from_queue_line)
     _write_caption(cfg, base.with_suffix(".txt"), track, speed, scene.rings)
-    if cfg.get("remove_used_songs", True) and os.environ.get("WORKER_URL"):
+    if opts.remove_song and cfg.get("remove_used_songs", True) and os.environ.get("WORKER_URL"):
         import cloud_sync
         cloud_sync.remove_music(track.name)       # never pick this song again
         track.unlink(missing_ok=True)
@@ -205,6 +205,8 @@ def main() -> None:
     ap.add_argument("--song", help="şarkı adı (parçası yeter) veya dosya yolu")
     ap.add_argument("--start", help="şarkının başlangıç noktası, ör. 1:05 veya 65")
     ap.add_argument("--speed", type=float, help="1.0 = normal, 1.18 = sped up")
+    ap.add_argument("--remove-song", action="store_true",
+                    help="kullanılan şarkıyı listeden sil (sadece günlük otomatik üretim)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s",
                         handlers=[logging.StreamHandler(sys.stdout),
