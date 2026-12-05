@@ -85,6 +85,13 @@ jobs:
             echo "published $base"
           done
 
+      - name: Post to Instagram Reels + YouTube Shorts (daily runs only)
+        if: success() && env.IN_REMOVE == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python publish_social.py
+
       - name: Save queue + history to Cloudflare
         if: always()
         run: python cloud_sync.py push

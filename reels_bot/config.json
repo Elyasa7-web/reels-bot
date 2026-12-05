@@ -49,5 +49,7 @@
     "DON'T BLINK",
     "THIS GETS CRAZY"
   ],
-  "remove_used_songs": true
+  "remove_used_songs": true,
+  "impact_sounds": true,
+  "impact_gain_db": -20.0
 }

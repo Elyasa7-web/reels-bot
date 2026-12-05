@@ -69,7 +69,7 @@ progress{width:100%;height:8px;margin-top:8px}
       <div class="row"><input type="file" id="musicFolder" webkitdirectory directory multiple></div>
       <progress id="upProg" class="hide" max="100" value="0"></progress>
     </div>
-    <div class="card"><b>Şarkılar</b><div id="musicList" class="list"></div></div>
+    <div class="card"><b>Şarkılar</b> <span id="songCount" class="pill">…</span><div id="songWarn" class="meta hide" style="color:#ffb020"></div><div id="musicList" class="list"></div></div>
     <div class="card">
       <b>🎬 Otomatik görüntü (Pexels)</b> <span id="pxStatus" class="pill">…</span>
       <div class="meta">Bot, her şarkının türüne ve enerjisine uygun kısa videoları Pexels'ten (ücretsiz, telifsiz) kendisi bulur. Bu videolar <b>sadece top halkaları kırarken</b> halkaların içinde görünür. Anahtarı bir kez yapıştırman yeterli: <a href="https://www.pexels.com/api/" target="_blank" rel="noopener" style="color:var(--acc)">pexels.com/api</a> → ücretsiz hesap → <i>Your API Key</i> → kopyala.</div>
@@ -104,6 +104,33 @@ progress{width:100%;height:8px;margin-top:8px}
   </section>
 
   <section id="run" class="hide">
+    <div class="card">
+      <b>📤 Otomatik paylaşım</b>
+      <div class="meta">Günlük otomatik videolar (test videoları değil) üretildikten sonra Instagram Reels ve YouTube Shorts'a kendiliğinden yüklenir.</div>
+      <div class="list">
+        <div><span>📸 <b>Instagram</b><br><small class="meta" id="igStat">…</small></span>
+          <label style="margin:0"><input type="checkbox" id="igOn" style="width:auto"> açık</label></div>
+        <div><span>▶️ <b>YouTube Shorts</b><br><small class="meta" id="ytStat">…</small></span>
+          <label style="margin:0"><input type="checkbox" id="ytOn" style="width:auto"> açık</label></div>
+      </div>
+      <details style="margin-top:10px"><summary class="meta">Instagram kurulumu</summary>
+        <div class="meta">1) developers.facebook.com → uygulama oluştur → "Instagram API with Instagram Login" ekle<br>2) Redirect URI olarak şunu ekle:<br><code id="igRedir"></code><br>3) App ID ve App Secret'ı buraya yapıştır → Kaydet → <b>Instagram ile bağlan</b></div>
+        <input id="igId" placeholder="Instagram App ID"><input id="igSec" type="password" placeholder="Instagram App Secret" style="margin-top:6px">
+        <div class="row"><button id="igSave">Kaydet</button><a class="btn primary" href="/api/oauth/instagram/start">Instagram ile bağlan</a></div>
+      </details>
+      <details style="margin-top:10px"><summary class="meta">YouTube kurulumu</summary>
+        <div class="meta">1) console.cloud.google.com → proje → "YouTube Data API v3"ü etkinleştir<br>2) OAuth izin ekranı (External) → kendi Gmail'ini test kullanıcısı ekle<br>3) Kimlik bilgisi → OAuth istemci (Web) → Yetkili yönlendirme URI:<br><code id="ytRedir"></code><br>4) Client ID ve Secret'ı buraya yapıştır → Kaydet → <b>YouTube ile bağlan</b></div>
+        <input id="ytId" placeholder="...apps.googleusercontent.com"><input id="ytSec" type="password" placeholder="Client Secret" style="margin-top:6px">
+        <div class="row"><button id="ytSave">Kaydet</button><a class="btn primary" href="/api/oauth/youtube/start">YouTube ile bağlan</a></div>
+      </details>
+    </div>
+    <div class="card">
+      <b>⏰ Otomatik üretim saatleri</b>
+      <div class="meta">Her gün bu saatlerde (Türkiye saati) otomatik video üretilir ve kullanılan şarkı listeden silinir. Birden fazla saat yazabilirsin: <code>08:00, 20:00</code></div>
+      <label>Saatler</label><input id="schTimes" placeholder="08:00">
+      <label>Her seferde kaç video</label><input id="schCount" type="number" min="1" max="5" value="2">
+      <div class="row"><button id="schSave" class="primary">Kaydet</button></div>
+    </div>
     <div class="card">
       <b>Şimdi video üret</b>
       <div class="meta">Her gün 08:00'de otomatik 2 video üretilir. Buradan ekstra üretebilirsin (~15 dk/video).</div>
@@ -225,6 +252,11 @@ $("#ghSave").onclick = async () => {
 async function loadMusic() {
   loadSettings().catch(() => {});
   const { music } = await api("music");
+  $("#songCount").textContent = music.length + " şarkı";
+  const { times = ["08:00"], count = 2 } = await api("schedule").catch(() => ({}));
+  const perDay = times.length * count, days = Math.floor(music.length / Math.max(1, perDay));
+  $("#songWarn").classList.toggle("hide", days > 7);
+  $("#songWarn").textContent = "⚠️ Şarkılar yaklaşık " + days + " gün yetecek (günde " + perDay + " video). Yeni şarkı ekle!";
   $("#musicList").innerHTML = music.length ? music.map((m) => {
     const name = m.name;
     return \`<div><span>🎵 \${esc(name)}<br><small class="meta">\${fmtSize(m.size)}</small></span><button class="danger" data-name="\${esc(name)}">Sil</button></div>\`;
@@ -289,7 +321,39 @@ $("#saveCues").onclick = async () => { try { await api("cues", { method: "PUT", 
 async function loadQueue() { $("#queueText").value = await api("queue"); }
 $("#saveQueue").onclick = async () => { await api("queue", { method: "PUT", body: $("#queueText").value }); toast("Kuyruk kaydedildi"); };
 
+async function loadSocial() {
+  const s = await api("social");
+  $("#igRedir").textContent = location.origin + "/api/oauth/instagram/callback";
+  $("#ytRedir").textContent = location.origin + "/api/oauth/youtube/callback";
+  $("#igStat").textContent = s.instagram.connected ? "✅ bağlı" + (s.instagram.username ? " @" + s.instagram.username : "") : s.instagram.appSet ? "🔗 'Instagram ile bağlan'a bas" : "❌ kurulmadı";
+  $("#ytStat").textContent = s.youtube.connected ? "✅ bağlı" : s.youtube.appSet ? "🔗 'YouTube ile bağlan'a bas" : "❌ kurulmadı";
+  $("#igOn").checked = s.autopost.instagram; $("#ytOn").checked = s.autopost.youtube;
+}
+const saveAuto = () => api("social/autopost", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ instagram: $("#igOn").checked, youtube: $("#ytOn").checked }) }).then(() => toast("Kaydedildi"));
+$("#igOn").onchange = saveAuto; $("#ytOn").onchange = saveAuto;
+const saveApp = (platform, id, sec) => async () => {
+  try {
+    await api("social/app", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ platform, appId: $(id).value.trim(), appSecret: $(sec).value.trim() }) });
+    $(sec).value = ""; toast("Kaydedildi — şimdi 'bağlan'a bas"); loadSocial();
+  } catch (e) { toast(e.message); }
+};
+$("#igSave").onclick = saveApp("instagram", "#igId", "#igSec");
+$("#ytSave").onclick = saveApp("youtube", "#ytId", "#ytSec");
+
+async function loadSchedule() {
+  const s = await api("schedule");
+  $("#schTimes").value = s.times.join(", "); $("#schCount").value = s.count;
+}
+$("#schSave").onclick = async () => {
+  try {
+    await api("schedule", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ times: $("#schTimes").value, count: $("#schCount").value }) });
+    toast("Saatler kaydedildi ✅"); loadSchedule();
+  } catch (e) { toast(e.message); }
+};
+
 async function loadRuns() {
+  loadSchedule().catch(() => {});
+  loadSocial().catch(() => {});
   const { runs, disabled, error } = await api("runs");
   const icon = (r) => r.status !== "completed" ? "⏳" : r.conclusion === "success" ? "✅" : "❌";
   $("#runs").innerHTML = disabled ? '<div class="empty">Önce Videolar sekmesinden GitHub bağlantısını kur.</div>'

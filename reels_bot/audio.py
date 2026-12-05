@@ -44,20 +44,44 @@ def decode(path: Path, speed: float = 1.0) -> np.ndarray:
     return np.frombuffer(raw, dtype=np.float32).copy()
 
 
+def _chroma_blocks(samples: np.ndarray, hop: int) -> np.ndarray:
+    """12-bin pitch-class profile per block (harmony fingerprint)."""
+    n = len(samples) // hop
+    win = np.hanning(hop).astype(np.float32)
+    freqs = np.fft.rfftfreq(hop, 1 / SR)
+    sel = (freqs > 80) & (freqs < 4000)
+    pc = (np.round(12 * np.log2(freqs[sel] / 440.0)).astype(int)) % 12
+    out = np.zeros((n, 12), np.float32)
+    for i in range(n):
+        mag = np.abs(np.fft.rfft(samples[i * hop:(i + 1) * hop] * win))[sel]
+        out[i] = np.bincount(pc, weights=mag, minlength=12)
+    out /= np.linalg.norm(out, axis=1, keepdims=True) + 1e-9
+    return out
+
+
 def best_segment(samples: np.ndarray, seconds: float) -> float:
-    """Start time (s) of the loudest window — usually the chorus/drop."""
+    """Start (s) of the chorus: the part that REPEATS most (harmony self-similarity)
+    and is loud — the most recognisable, 'viral' part of a song."""
     total = len(samples) / SR
     if total <= seconds + 1:
         return 0.0
     hop = SR // 2
     blocks = samples[: len(samples) // hop * hop].reshape(-1, hop)
     rms = np.sqrt((blocks ** 2).mean(axis=1))
+    chroma = _chroma_blocks(samples, hop)
+    sim = chroma @ chroma.T
+    n = len(sim)
+    idx = np.arange(n)
+    sim[np.abs(idx[:, None] - idx[None, :]) < 8] = 0          # ignore the next/previous 4 s
+    k = min(8, max(1, n // 4))
+    repeat = np.sort(sim, axis=1)[:, -k:].mean(axis=1)
+    norm = lambda x: (x - x.min()) / max(float(np.ptp(x)), 1e-9)
+    score = 0.55 * norm(rms) + 0.45 * norm(repeat)
     win = int(seconds * 2)
-    sums = np.convolve(rms, np.ones(win), "valid")
-    # skip the first 5% (intros) to favour the hook
-    skip = int(len(sums) * 0.05)
-    idx = skip + int(np.argmax(sums[skip:])) if len(sums) > skip else 0
-    return idx * hop / SR
+    sums = np.convolve(score, np.ones(win), "valid")
+    skip = int(len(sums) * 0.05)                               # skip intros
+    best = skip + int(np.argmax(sums[skip:])) if len(sums) > skip else 0
+    return best * hop / SR
 
 
 def analyse(samples: np.ndarray, fps: int, n_frames: int) -> dict:

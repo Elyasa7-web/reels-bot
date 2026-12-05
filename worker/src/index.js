@@ -6,6 +6,7 @@
 //  - /api/bot/*   GitHub Actions API (GitHub OIDC token — no shared secret)
 //  - /api/cron/run cron-job.org trigger (08:00-08:20 window, once per day)
 import { PANEL_HTML } from "./panel.js";
+import { refreshInstagram, socialBotApi, socialPanelApi } from "./social.js";
 
 const SESSION_DAYS = 30;
 const KV_MAX = 25 * 1024 * 1024;
@@ -21,6 +22,9 @@ export default {
       }
       if (url.pathname.startsWith("/api/bot/")) return await botApi(request, env, url);
       if (url.pathname === "/api/cron/run") return await cronRun(request, env);
+      // public, read-only video URL (Instagram fetches the Reel from here)
+      const pub = url.pathname.match(/^\/pub\/v\/(\d+)\.mp4$/);
+      if (pub) return await serveAsset(request, env, pub[1], false);
       if (url.pathname === "/api/login") return await login(request, env);
       if (url.pathname === "/api/setup/password") return await setPassword(request, env);
       if (url.pathname === "/api/setup/status") {
@@ -259,6 +263,8 @@ async function botApi(request, env, url) {
     await env.KV.put(stateKey, text);
     return json({ ok: true });
   }
+  const social = await socialBotApi(action, request, env);
+  if (social) return social;
   return json({ error: "unknown action" }, 404);
 }
 
@@ -329,7 +335,21 @@ async function panelApi(request, env, url) {
   const path = url.pathname.slice("/api/".length);
   const method = request.method;
   const p = url.searchParams;
+  const social = await socialPanelApi(path, request, env, url);
+  if (social) return social;
 
+  if (path === "schedule" && method === "GET") return json(await getSchedule(env));
+  if (path === "schedule" && method === "PUT") {
+    const body = await request.json().catch(() => ({}));
+    const times = (Array.isArray(body.times) ? body.times : String(body.times || "").split(/[ ,;]+/))
+      .map((t) => t.trim()).filter((t) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(t))
+      .map((t) => t.padStart(5, "0"));
+    const count = Number(body.count);
+    if (!times.length || times.length > 6) return json({ error: "1-6 saat gir, ör. 08:00, 20:00" }, 400);
+    if (!(count >= 1 && count <= 5)) return json({ error: "Video sayısı 1-5 olmalı" }, 400);
+    await env.KV.put("settings:schedule", JSON.stringify({ times: [...new Set(times)].sort(), count }));
+    return json({ ok: true });
+  }
   if (path === "settings" && method === "GET") {
     return json({
       github: Boolean(await githubToken(env)),
@@ -427,23 +447,31 @@ async function panelApi(request, env, url) {
   return json({ error: "not found" }, 404);
 }
 
-// Called by cron-job.org every day at 08:00 (Europe/Istanbul). No secret needed:
-// it only works inside the daily window and only once per day, so a stray call
-// can never cause extra runs.
+// cron-job.org calls this every 15 minutes. No secret needed: a run only starts
+// within 20 minutes after one of the scheduled times set in the panel (default
+// 08:00, 2 videos) and only once per time slot per day.
+async function getSchedule(env) {
+  const saved = await env.KV.get("settings:schedule", "json");
+  return saved || { times: ["08:00"], count: Number(env.DAILY_COUNT || 2) };
+}
+
 async function cronRun(request, env) {
-  const auth = request.headers.get("authorization") || "";
-  const tokenOk = env.CRON_TOKEN && timingSafeEqual(auth, `Bearer ${env.CRON_TOKEN}`);
+  await refreshInstagram(env).catch(() => {});                // keep the IG token alive
   const now = new Date();
-  const istanbul = new Date(now.getTime() + 3 * 3600e3);          // Türkiye = UTC+3, no DST
-  const minutes = istanbul.getUTCHours() * 60 + istanbul.getUTCMinutes();
-  const start = Number(env.CRON_HOUR || 8) * 60;
-  if (!tokenOk && (minutes < start || minutes > start + 20)) {
-    return json({ ok: false, skipped: "outside 08:00-08:20 window" }, 200);
+  const ist = new Date(now.getTime() + 3 * 3600e3);            // Türkiye = UTC+3
+  const minutes = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+  const day = ist.toISOString().slice(0, 10);
+  const { times, count } = await getSchedule(env);
+  for (const hhmm of times) {
+    const [h, m] = hhmm.split(":").map(Number);
+    const slot = h * 60 + m;
+    if (minutes < slot || minutes > slot + 20) continue;
+    const key = `cron:${day}:${hhmm}`;
+    if (await env.KV.get(key)) return json({ ok: false, skipped: `already ran ${hhmm}` });
+    await env.KV.put(key, now.toISOString(), { expirationTtl: 3 * 86400 });
+    return dispatch(env, { count: String(count), remove_song: "true" });
   }
-  const dayKey = `cron:${istanbul.toISOString().slice(0, 10)}`;
-  if (await env.KV.get(dayKey)) return json({ ok: false, skipped: "already ran today" }, 200);
-  await env.KV.put(dayKey, now.toISOString(), { expirationTtl: 3 * 86400 });
-  return dispatch(env, { count: env.DAILY_COUNT || "2", remove_song: "true" });
+  return json({ ok: false, skipped: "no scheduled time now", times });
 }
 
 async function dispatch(env, body) {

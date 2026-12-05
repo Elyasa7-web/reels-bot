@@ -69,12 +69,14 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     if wanted:  # user asked for an exact ring count → scale every escape window
         windows = _scale_windows(windows, wanted)
     offsets = build_offsets(windows, rnd)
+    mode, mode_gravity, ball_r = _game_mode(cfg)
+    log.info("game mode: %s, ball %dpx", mode, ball_r)
     scene = Scene(
         rings=sum(w.rings for w in windows),
         inner_r=cfg["inner_radius_px"], spacing=random.uniform(9.0, 12.0),
-        ball_r=cfg["ball_radius_px"], ball_speed=cfg["ball_speed_px_s"],
+        ball_r=ball_r, ball_speed=cfg["ball_speed_px_s"],
         hw=random.uniform(0.27, 0.38), seed=rnd.randrange(1 << 30),
-        offsets=tuple(offsets.tolist()),
+        offsets=tuple(offsets.tolist()), gravity=mode_gravity,
     )
     log.info("escape windows: %s", ", ".join(f"{w.start / fps:.1f}-{w.end / fps:.1f}s:{w.rings}" for w in windows))
     theme = opts.theme or pick.theme or random.choice(list(render.THEMES))
@@ -92,6 +94,11 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
           "fps": fps, "footage_strength": cfg.get("footage_strength", 0.9)}
     foot_file = base.with_suffix(".footage.npy")
     fx["hook"] = random.choice(cfg.get("hook_overlays") or [""])
+    fx["theme2"] = random.choice([t for t in render.THEMES if t != theme])    # drop colour shift
+    fx["finale_start"] = windows[-1].start
+    fx["trail"] = random.choice(["comet", "rainbow", "fire", "glow"])
+    fx["first_state"] = states[0]
+    fx["loop_from"] = 0.72                                                   # outro fraction
     auto_dir = ROOT / "broll_auto"
     if cfg.get("footage", True):
         clips = footage.list_clips(ROOT / "broll")
@@ -121,7 +128,8 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
         track.unlink(missing_ok=True)
     _append_history(history, {"time": stamp, "track": track.name, "video": video.name,
                               "theme": theme, "rings": scene.rings, "speed": speed,
-                              "song_start_s": round(start * speed, 2)})
+                              "song_start_s": round(start * speed, 2), "hook": fx.get("hook"),
+                              "mode": mode, "trail": fx.get("trail"), "theme2": fx.get("theme2")})
     return video
 
 
@@ -131,6 +139,26 @@ def _scale_windows(windows: list, total: int) -> list:
     fix = total - sum(w.rings for w in scaled)
     last = scaled[-1]
     return scaled[:-1] + [Window(last.start, last.end, max(5, last.rings + fix))]
+
+
+GAME_MODES = {                      # name: (gravity x, gravity y)  px/s²
+    "classic": (0.0, 1500.0),
+    "heavy": (0.0, 2300.0),
+    "anti-gravity": (0.0, -1500.0),
+    "sideways": (1500.0, 0.0),
+    "zero-g": (0.0, 0.0),
+}
+
+
+def _game_mode(cfg: dict) -> tuple[str, tuple, int]:
+    weights = cfg.get("game_mode_weights", {"classic": 4, "heavy": 2, "anti-gravity": 1, "sideways": 1, "zero-g": 2})
+    names = [n for n in weights if n in GAME_MODES]
+    mode = random.choices(names, [weights[n] for n in names])[0]
+    gx, gy = GAME_MODES[mode]
+    if mode == "sideways" and random.random() < 0.5:
+        gx = -gx
+    ball_r = random.choice([8, 10, 10, 12, 14])
+    return mode, (gx, gy), ball_r
 
 
 def _choose_speed(cfg: dict, opts: argparse.Namespace) -> float:
@@ -150,6 +178,9 @@ def _build_soundtrack(cfg: dict, track: Path, start: float, seconds: float, spee
         log.info("reactive audio: open %.0f%% of the time", 100 * float((curve[:outro_from] > 0.5).mean()))
     else:
         mix = music
+    if cfg.get("impact_sounds", True):
+        root = random.choice([392.0, 440.0, 493.9, 523.3, 587.3])   # G4..D5
+        mix = audio_mix.add_impact_sounds(mix, states, fps, cfg.get("impact_gain_db", -20.0), root)
     mix = audio_mix.finish(mix, 0.15, cfg["outro_seconds"] * 0.8, cfg["loudness_db"])
     audio_mix.write_wav(mix, out)
 

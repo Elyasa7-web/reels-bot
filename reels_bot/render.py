@@ -47,6 +47,7 @@ def init_worker(w: int, h: int, scene: Scene, theme_name: str, audio: dict, fx: 
         vignette=vig.astype(np.float32)[..., None],
         core_sparkle=(np.random.default_rng(scene.seed).random((h, w)) > 0.9975) & (r < scene.inner_r - 8),
         cols=[np.array(th[x], np.float32) / 255 for x in "abc"],
+        cols2=[np.array(THEMES[fx.get("theme2", theme_name)][x], np.float32) / 255 for x in "abc"],
         footage=np.load(fx["footage"], mmap_mode="r") if fx.get("footage") else None,
         dust=_make_dust(scene.seed),
         fonts={},
@@ -88,13 +89,19 @@ def render_frame(args: tuple[int, FrameState]) -> bytes:
         buf = _draw_outro(j, st)
         text = None
     else:
-        zoom = 1.0 + 0.022 * beat + 0.03 * max(0.0, 1 - st.shock_age / 0.5)   # beat / shock punch
+        fin = _G["fx"].get("finale_start", 10 ** 9)
+        push = 0.07 * _smooth((idx - fin) / (_G["fx"].get("fps", 60) * 6.0))  # slow finale push-in
+        zoom = 1.0 + 0.022 * beat + 0.03 * max(0.0, 1 - st.shock_age / 0.5) + push
         _G["zoom"] = zoom
         buf = _draw_rings(st, env, beat, idx)
         _draw_ripples(buf, st)
         _draw_dust(buf, st, beat)
         buf = np.maximum(buf, _draw_sprites(st))
         text = str(max(0, _G["scene"].rings - st.removed))
+        shake = 9.0 * max(0.0, 1 - st.shock_age / 0.3)                        # breakout shake
+        if shake > 0.6:
+            rng = np.random.default_rng(idx)
+            buf = np.roll(buf, (int(rng.uniform(-shake, shake)), int(rng.uniform(-shake, shake))), axis=(0, 1))
     buf = _post(buf, beat)
     img = Image.fromarray(buf, "RGB")
     if text:
@@ -102,7 +109,43 @@ def render_frame(args: tuple[int, FrameState]) -> bytes:
         ImageDraw.Draw(img).text((_G["cx"], _G["cy"]), text, font=_font(120 * (1 + 0.22 * pop)),
                                  fill=(255, 255, 255), anchor="mm", stroke_width=2, stroke_fill=(0, 0, 0))
         _draw_hook(img, st.t)
+    # seamless loop: the last moments dissolve into the very first frame
+    loop = _G["fx"].get("loop_from", 2.0)
+    if st.outro >= loop:
+        a = _smooth((st.outro - loop) / max(1e-6, 1 - loop))
+        img = Image.blend(img, _first_frame(), a)
     return img.tobytes()
+
+
+def _smooth(x: float) -> float:
+    x = min(1.0, max(0.0, x))
+    return x * x * (3 - 2 * x)
+
+
+def _palette(idx: int) -> list:
+    """Theme colours; on the finale drop they glide into a second theme."""
+    g = _G
+    fin = g["fx"].get("finale_start")
+    if fin is None or idx < fin:
+        return g["cols"]
+    m = np.float32(_smooth((idx - fin) / (g["fx"].get("fps", 60) * 1.2)))
+    return [c1 * (1 - m) + c2 * m for c1, c2 in zip(g["cols"], g["cols2"])]
+
+
+def _first_frame() -> Image.Image:
+    if "first_img" not in _G:
+        st0 = _G["fx"]["first_state"]
+        _G["first_img"] = Image.frombytes("RGB", (_G["w"], _G["h"]), render_frame_noloop(st0))
+    return _G["first_img"]
+
+
+def render_frame_noloop(st0: FrameState) -> bytes:
+    keep = _G["fx"].get("loop_from")
+    _G["fx"]["loop_from"] = 9.0
+    try:
+        return render_frame((0, st0))
+    finally:
+        _G["fx"]["loop_from"] = keep
 
 
 HOOK_SECONDS = 2.8
@@ -172,7 +215,7 @@ def _draw_rings(st: FrameState, env: float, beat: float, idx: int = 0) -> np.nda
     vis = alive * edge
 
     m = 0.5 + 0.5 * np.sin(kf * np.float32(0.06) + np.float32(st.t * 0.8))
-    a, b, c = g["cols"]
+    a, b, c = _palette(idx)
     col = a * (1 - m[..., None]) + b * m[..., None]
 
     bright = np.float32(0.72 + 0.18 * env + 0.25 * beat + 0.15 * st.hit_flash) * g["falloff"]
@@ -251,6 +294,18 @@ def _hue_rgb(h: float, v: float = 1.0, s: float = 0.8) -> tuple:
     return tuple(int(x * 255 * v) for x in colorsys.hsv_to_rgb(h, s, 1.0))
 
 
+def _trail_color(hue: float, i: int, f: float) -> tuple:
+    style = _G["fx"].get("trail", "comet")
+    if style == "rainbow":
+        return _hue_rgb((hue + i * 0.08) % 1.0, 0.3 + 0.7 * f, 0.9)
+    if style == "fire":
+        return _hue_rgb(0.02 + 0.11 * f, 0.35 + 0.65 * f, 0.95)
+    if style == "glow":
+        v = int(255 * (0.3 + 0.7 * f))
+        return (v, v, v)
+    return _hue_rgb(hue, 0.2 + 0.7 * f)
+
+
 def _draw_sprites(st: FrameState) -> np.ndarray:
     """Particles, comet trail and ball on a black layer (they get bloom later)."""
     g, sc = _G, _G["scene"]
@@ -269,8 +324,8 @@ def _draw_sprites(st: FrameState) -> np.ndarray:
     for i in range(n - 1, 0, -1):
         f = 1 - i / n
         (x0, y0), (x1, y1) = (pts[i][0] * z, pts[i][1] * z), (pts[i - 1][0] * z, pts[i - 1][1] * z)
-        d.line((cx + x0, cy + y0, cx + x1, cy + y1), fill=_hue_rgb(st.hue, 0.2 + 0.7 * f),
-               width=max(2, int(sc.ball_r * 1.7 * f)))
+        d.line((cx + x0, cy + y0, cx + x1, cy + y1), fill=_trail_color(st.hue, i, f),
+               width=max(2, int(sc.ball_r * (2.2 if _G["fx"].get("trail") in ("glow", "fire") else 1.7) * f)))
     bx, by = st.ball[0] * z, st.ball[1] * z
     # squash on impact (flattened along the wall normal), stretch along velocity in flight
     if st.squash > 0.05:

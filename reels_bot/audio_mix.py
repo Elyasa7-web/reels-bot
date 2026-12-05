@@ -42,6 +42,48 @@ def apply_reactive_mix(music: np.ndarray, curve: np.ndarray, fps: int, cfg: dict
     return mix
 
 
+PENTATONIC = [0, 2, 4, 7, 9, 12, 14, 16]          # major pentatonic, two octaves
+
+
+def _bell(freq: float, dur: float) -> np.ndarray:
+    t = np.arange(int(dur * MIX_SR)) / MIX_SR
+    env = np.exp(-t * 16) * (1 - np.exp(-t * 900))
+    tone = np.sin(2 * np.pi * freq * t) + 0.35 * np.sin(2 * np.pi * freq * 2.01 * t) + 0.12 * np.sin(2 * np.pi * freq * 3.02 * t)
+    return (tone * env).astype(np.float32)
+
+
+def _thump(dur: float = 0.5) -> np.ndarray:
+    t = np.arange(int(dur * MIX_SR)) / MIX_SR
+    sweep = 2 * np.pi * (90 * t - 40 * t * t)                 # pitch drop 90 → ~50 Hz
+    noise = np.random.default_rng(7).normal(0, 1, len(t)) * np.exp(-t * 30)
+    return (np.sin(sweep) * np.exp(-t * 7) + 0.25 * noise).astype(np.float32)
+
+
+def add_impact_sounds(mix: np.ndarray, states: list, fps: int, gain_db: float, root_hz: float) -> np.ndarray:
+    """A soft musical 'ding' on every wall bounce (note from where the ball hits,
+    panned left/right by its position) and a deep thump when the ball breaks out."""
+    out = mix.copy()
+    g = 10 ** (gain_db / 20)
+    dt = 1.0 / fps
+    thump = _thump()
+    for i, st in enumerate(states):
+        if st.outro >= 0:
+            break
+        at = int(i * dt * MIX_SR)
+        for ang, age in st.impacts:
+            if age <= dt * 1.01:                               # new bounce this frame
+                step = PENTATONIC[int(((ang + np.pi) / (2 * np.pi)) * len(PENTATONIC)) % len(PENTATONIC)]
+                bell = _bell(root_hz * 2 ** (step / 12), 0.45) * g
+                pan = 0.5 + 0.4 * np.cos(ang)
+                seg = out[at: at + len(bell)]
+                seg[:, 0] += bell[: len(seg)] * (1 - pan) * 1.4
+                seg[:, 1] += bell[: len(seg)] * pan * 1.4
+        if st.shock_age <= dt * 1.01:                          # escape starts
+            seg = out[at: at + len(thump)]
+            seg += (thump[: len(seg)] * g * 1.6)[:, None]
+    return out
+
+
 def finish(mix: np.ndarray, fade_in: float, fade_out: float, target_lufs_rms_db: float) -> np.ndarray:
     n = len(mix)
     env = np.ones(n, np.float32)

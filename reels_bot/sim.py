@@ -22,6 +22,7 @@ from dataclasses import dataclass
 import numpy as np
 
 TWO_PI = 2 * math.pi
+GRAVITY_DEFAULT = 1500.0
 TAIL_RINGS = 400  # closed rings beyond the last tunnel (never broken)
 
 
@@ -35,6 +36,7 @@ class Scene:
     hw: float                 # gap half-width (rad)
     seed: int
     offsets: tuple            # per-ring gap angle (relative to the global rotation)
+    gravity: tuple = (0.0, GRAVITY_DEFAULT)   # game mode: direction + strength (px/s²)
 
 
 @dataclass(frozen=True)
@@ -119,7 +121,7 @@ def build_offsets(windows: list[Window], rnd: random.Random) -> np.ndarray:
 
 
 # --------------------------------------------------------------------------- simulation
-GRAVITY = 1500.0          # px/s², screen-down
+GRAVITY = 1500.0          # px/s², screen-down (classic mode)
 SUBSTEPS = 8
 MAX_SPIN = 6.5            # rad/s, ring field rotation limit
 SPIN_ACCEL = 22.0         # rad/s², how fast the rotation can change
@@ -131,23 +133,26 @@ class Ball:
     energy conservation (speed is re-derived from the energy after each bounce so
     numerical drift never makes the ball die out or speed up)."""
 
-    def __init__(self, wall: float, speed: float, rnd: random.Random):
+    def __init__(self, wall: float, speed: float, rnd: random.Random, g: tuple = (0.0, GRAVITY)):
         self.wall = wall
+        self.g = g
         a = rnd.uniform(0, TWO_PI)
         self.p = [math.cos(a) * wall * 0.3, math.sin(a) * wall * 0.3]
         d = rnd.uniform(0, TWO_PI)
-        self.energy = 0.5 * speed * speed               # E = v²/2 - g·y   (at y = 0)
-        v = self._speed_at(self.p[1])
+        self.energy = 0.5 * speed * speed               # E = v²/2 - g·p   (at p = 0)
+        v = self._speed_at()
         self.v = [math.cos(d) * v, math.sin(d) * v]
 
-    def _speed_at(self, y: float) -> float:
-        return math.sqrt(max(2 * (self.energy + GRAVITY * y), 1e4))
+    def _speed_at(self) -> float:
+        gp = self.g[0] * self.p[0] + self.g[1] * self.p[1]
+        return math.sqrt(max(2 * (self.energy + gp), 1e4))
 
     def step(self, dt: float) -> list:
         """Advance dt; returns [(t_offset, angle), ...] wall hits during the step."""
         hits, h = [], dt / SUBSTEPS
         for i in range(SUBSTEPS):
-            self.v[1] += GRAVITY * h
+            self.v[0] += self.g[0] * h
+            self.v[1] += self.g[1] * h
             self.p[0] += self.v[0] * h
             self.p[1] += self.v[1] * h
             d = math.hypot(*self.p)
@@ -158,14 +163,14 @@ class Ball:
                     self.v[0] -= 2 * dot * nx
                     self.v[1] -= 2 * dot * ny
                 self.p = [nx * self.wall, ny * self.wall]
-                s = self._speed_at(self.p[1]) / max(math.hypot(*self.v), 1e-6)
+                s = self._speed_at() / max(math.hypot(*self.v), 1e-6)
                 self.v = [self.v[0] * s, self.v[1] * s]
                 hits.append(((i + 1) * h, math.atan2(ny, nx)))
         return hits
 
     def clone(self) -> "Ball":
         b = Ball.__new__(Ball)
-        b.wall, b.energy, b.p, b.v = self.wall, self.energy, self.p[:], self.v[:]
+        b.wall, b.energy, b.p, b.v, b.g = self.wall, self.energy, self.p[:], self.v[:], self.g
         return b
 
     def predict_hits(self, horizon: float, dt: float) -> list:
@@ -179,7 +184,7 @@ class Ball:
     def bounce_inward(self, angle: float, spin: float) -> None:
         """Bounce off the closed ring at the end of the tunnel (energy kept)."""
         self.p = [math.cos(angle) * self.wall, math.sin(angle) * self.wall]
-        v = self._speed_at(self.p[1])
+        v = self._speed_at()
         vt = max(-0.35 * v, min(0.35 * v, spin * self.wall))
         vr = math.sqrt(max(v * v - vt * vt, 1.0))
         nx, ny = math.cos(angle), math.sin(angle)
@@ -189,7 +194,7 @@ class Ball:
         """Back from the tunnel: start at the wall, heading inward (energy kept)."""
         self.p = [math.cos(angle) * self.wall, math.sin(angle) * self.wall]
         d = angle + math.pi + rnd.uniform(-0.6, 0.6)
-        v = self._speed_at(self.p[1])
+        v = self._speed_at()
         self.v = [math.cos(d) * v, math.sin(d) * v]
 
 
@@ -208,7 +213,7 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
     wall = scene.inner_r - scene.ball_r
     n_play = int(play_s * fps)
     n_total = n_play + int(outro_s * fps)
-    ball = Ball(wall, scene.ball_speed, rnd)
+    ball = Ball(wall, scene.ball_speed, rnd, scene.gravity)
     rot, omega = rnd.uniform(0, TWO_PI), 0.0
     cruise_phase = rnd.uniform(0, TWO_PI)
     hits_ahead = ball.predict_hits(2.5, dt)
