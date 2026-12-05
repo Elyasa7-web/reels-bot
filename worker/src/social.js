@@ -168,7 +168,7 @@ export async function socialPanelApi(path, request, env, url, helpers = {}) {
       }),
     });
     const ij = await init.json().catch(() => ({}));
-    if (!ij.data?.upload_url) return json({ error: ij.error?.message || `init ${init.status}` }, 502);
+    if (!ij.data?.upload_url) return json({ error: `${ij.error?.code || init.status}: ${ij.error?.message || ""}` }, 502);
     const { readable, writable } = new FixedLengthStream(asset.size);
     asset.body.pipeTo(writable);
     const up = await fetch(ij.data.upload_url, {
