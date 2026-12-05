@@ -84,7 +84,7 @@ def plan_windows(energy: np.ndarray, fps: int, play_s: float, rnd: random.Random
     finale_len = rnd.uniform(6.5, 10.0) if play_s > 25 else play_s * 0.35
     finale_start = int((play_s - finale_len) * fps)
     windows: list[Window] = []
-    t = int(rnd.uniform(3.0, 5.5) * fps)
+    t = int(rnd.uniform(0.3, 0.7) * fps)          # action in the very first second
     while True:
         # snap the start to the strongest onset in the next ~1.2 s (drop / beat)
         look = slice(t, min(t + int(1.2 * fps), finale_start - 2 * fps))

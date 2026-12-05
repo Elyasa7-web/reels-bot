@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from scipy.ndimage import gaussian_filter
 
+import effects
 from sim import FrameState, Scene
 
 THEMES = {
@@ -50,6 +51,7 @@ def init_worker(w: int, h: int, scene: Scene, theme_name: str, audio: dict, fx: 
         cols2=[np.array(THEMES[fx.get("theme2", theme_name)][x], np.float32) / 255 for x in "abc"],
         footage=np.load(fx["footage"], mmap_mode="r") if fx.get("footage") else None,
         dust=_make_dust(scene.seed),
+        grain=effects.make_grain(h, w, scene.seed),
         fonts={},
     )
     ann = np.flatnonzero(((r > scene.inner_r - 40) & (r < scene.inner_r + 90)).ravel())
@@ -97,13 +99,16 @@ def render_frame(args: tuple[int, FrameState]) -> bytes:
         _draw_ripples(buf, st)
         _draw_dust(buf, st, beat)
         buf = np.maximum(buf, _draw_sprites(st))
+        _add_speed_lines(buf, st, idx)
         text = str(max(0, _G["scene"].rings - st.removed))
         shake = 9.0 * max(0.0, 1 - st.shock_age / 0.3)                        # breakout shake
         if shake > 0.6:
             rng = np.random.default_rng(idx)
             buf = np.roll(buf, (int(rng.uniform(-shake, shake)), int(rng.uniform(-shake, shake))), axis=(0, 1))
-    buf = _post(buf, beat)
+        buf = effects.impact_punch(buf, effects.punch_amount(st.shock_age))
+    buf = _post(buf, beat, idx)
     img = Image.fromarray(buf, "RGB")
+    _draw_overlays(img, st, idx)
     if text:
         pop = max(0.0, 1 - st.shock_age / 0.35) + 0.07 * beat        # counter "pops" on breakouts
         ImageDraw.Draw(img).text((_G["cx"], _G["cy"]), text, font=_font(120 * (1 + 0.22 * pop)),
@@ -115,6 +120,29 @@ def render_frame(args: tuple[int, FrameState]) -> bytes:
         a = _smooth((st.outro - loop) / max(1e-6, 1 - loop))
         img = Image.blend(img, _first_frame(), a)
     return img.tobytes()
+
+
+def _add_speed_lines(buf: np.ndarray, st: FrameState, idx: int) -> None:
+    """Radial streaks while the ball is escaping (new pattern every 2 frames)."""
+    g, sc = _G, _G["scene"]
+    r_border = (sc.inner_r + (st.removed - st.s_disp) * sc.spacing) * g.get("zoom", 1.0)
+    lines = effects.speed_lines(g["w"], g["h"], r_border, 0.55 * st.open, sc.seed + idx // 2)
+    if lines is not None:
+        buf += lines * (np.float32(0.45) + 0.55 * _palette(idx)[2])
+
+
+def _draw_overlays(img: Image.Image, st: FrameState, idx: int) -> None:
+    """Progress bar while playing, finale countdown caption and 'ESCAPED!' at the end."""
+    sc, fx = _G["scene"], _G["fx"]
+    if st.outro < 0:
+        col = tuple(int(255 * min(1.0, float(v))) for v in _palette(idx)[0])
+        effects.progress_bar(img, st.removed / max(1, sc.rings), col)
+    in_finale = idx >= fx.get("finale_start", 10 ** 9)
+    label = effects.finale_label(sc.rings - st.removed, sc.rings, in_finale, st.outro)
+    if label:
+        text, pop = label
+        size = 96 * (0.75 + 0.25 * pop) * (1 + 0.04 * math.sin(st.t * 9))
+        effects.draw_label(img, text, pop, _font(size), _G["h"] * 0.2)
 
 
 def _smooth(x: float) -> float:
@@ -350,7 +378,7 @@ def _draw_sprites(st: FrameState) -> np.ndarray:
     return np.asarray(img, np.float32) / 255
 
 
-def _post(buf: np.ndarray, beat: float) -> np.ndarray:
+def _post(buf: np.ndarray, beat: float, idx: int = 0) -> np.ndarray:
     """Bloom (bright-pass, blur at 1/4 res, upsample, add) + vignette → uint8."""
     g, fx = _G, _G["fx"]
     h, w = g["h"], g["w"]
@@ -365,6 +393,7 @@ def _post(buf: np.ndarray, beat: float) -> np.ndarray:
     out *= g["vignette"]
     # filmic soft shoulder so highlights glow instead of clipping flat
     out = out / (1 + np.maximum(out - 0.85, 0))
+    out = effects.dither(out, g["grain"], idx)          # no colour banding after re-encode
     return (np.clip(out, 0, 1) * 255).astype(np.uint8)
 
 
