@@ -59,29 +59,48 @@ def _chroma_blocks(samples: np.ndarray, hop: int) -> np.ndarray:
     return out
 
 
-def best_segment(samples: np.ndarray, seconds: float) -> float:
-    """Start (s) of the chorus: the part that REPEATS most (harmony self-similarity)
-    and is loud — the most recognisable, 'viral' part of a song."""
-    total = len(samples) / SR
-    if total <= seconds + 1:
-        return 0.0
+def _db(x: np.ndarray) -> np.ndarray:
+    return 20 * np.log10(np.maximum(x, 1e-6))
+
+
+def chorus_drop(samples: np.ndarray) -> float:
+    """Time (s) where the chorus / drop KICKS IN: the most repeated + loud 8 s part
+    of the song (harmony self-similarity), then the biggest loudness jump just before it."""
     hop = SR // 2
     blocks = samples[: len(samples) // hop * hop].reshape(-1, hop)
+    n = len(blocks)
+    if n < 24:
+        return 0.0
     rms = np.sqrt((blocks ** 2).mean(axis=1))
     chroma = _chroma_blocks(samples, hop)
     sim = chroma @ chroma.T
-    n = len(sim)
     idx = np.arange(n)
     sim[np.abs(idx[:, None] - idx[None, :]) < 8] = 0          # ignore the next/previous 4 s
     k = min(8, max(1, n // 4))
     repeat = np.sort(sim, axis=1)[:, -k:].mean(axis=1)
     norm = lambda x: (x - x.min()) / max(float(np.ptp(x)), 1e-9)
     score = 0.55 * norm(rms) + 0.45 * norm(repeat)
-    win = int(seconds * 2)
-    sums = np.convolve(score, np.ones(win), "valid")
-    skip = int(len(sums) * 0.05)                               # skip intros
-    best = skip + int(np.argmax(sums[skip:])) if len(sums) > skip else 0
-    return best * hop / SR
+    core = 16                                                  # 8 s chorus core
+    sums = np.convolve(score, np.ones(core), "valid")
+    skip = int(n * 0.05)                                       # skip intros
+    c = skip + int(np.argmax(sums[skip:]))
+    # the drop is the strongest rise in (1 s smoothed) loudness around the core start
+    loud = _db(np.sqrt(np.convolve(rms ** 2, np.ones(2) / 2, "same")))
+    rise = np.zeros(n)
+    rise[2:] = loud[2:] - loud[:-2]
+    lo, hi = max(1, c - 8), min(n, c + 5)
+    return float((lo + int(np.argmax(rise[lo:hi]))) * hop / SR)
+
+
+def best_segment(samples: np.ndarray, seconds: float) -> float:
+    """Start (s) of the clip: a short build-up, then the viral part (chorus / drop)
+    hits about a quarter in, so the listener hears the music explode."""
+    total = len(samples) / SR
+    if total <= seconds + 1:
+        return 0.0
+    drop = chorus_drop(samples)
+    lead = float(np.clip(seconds * 0.22, 5.0, 10.0))
+    return float(np.clip(drop - lead, 0.0, total - seconds))
 
 
 def analyse(samples: np.ndarray, fps: int, n_frames: int) -> dict:

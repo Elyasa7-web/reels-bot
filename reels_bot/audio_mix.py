@@ -19,11 +19,16 @@ def load_segment(src: Path, start: float, seconds: float, speed: float, speed_fi
     return np.frombuffer(raw, dtype=np.float32).reshape(-1, 2).copy()
 
 
-def apply_reactive_mix(music: np.ndarray, curve: np.ndarray, fps: int, cfg: dict) -> np.ndarray:
-    """Crossfade between a muffled and a bright version of the music along `curve`."""
+def apply_reactive_mix(music: np.ndarray, curve: np.ndarray, fps: int, cfg: dict,
+                       hype: np.ndarray | None = None) -> np.ndarray:
+    """Crossfade between a muffled and a bright version of the music along `curve`.
+    In the viral part (`hype`) the music stays open even while the ball is trapped."""
     n = len(music)
     t_samples = np.arange(n) / MIX_SR * fps
-    o = np.interp(t_samples, np.arange(len(curve)), curve).astype(np.float32)[:, None]
+    o = np.interp(t_samples, np.arange(len(curve)), curve).astype(np.float32)
+    if hype is not None:
+        o = np.maximum(o, to_samples(hype, n))
+    o = o[:, None]
     o = o * o * (3 - 2 * o)  # smoothstep: snappier open, softer close
 
     lp = butter(4, cfg["muffle_cutoff_hz"], btype="low", fs=MIX_SR, output="sos")
@@ -40,6 +45,48 @@ def apply_reactive_mix(music: np.ndarray, curve: np.ndarray, fps: int, cfg: dict
     g_out = 10 ** (cfg["open_gain_db"] / 20)
     mix = muffled * g_in * (1 - o) + bright * g_out * o
     return mix
+
+
+HYPE_HOP = MIX_SR // 20                            # 50 ms loudness blocks
+
+
+def _smooth_follow(x: np.ndarray, attack: float, release: float) -> np.ndarray:
+    """One-pole follower: rises with time constant `attack`, falls with `release` (blocks)."""
+    a_up, a_dn = 1 - np.exp(-1 / max(attack, 1e-3)), 1 - np.exp(-1 / max(release, 1e-3))
+    out = np.empty_like(x)
+    y = float(x[0])
+    for i, v in enumerate(x):
+        y += (v - y) * (a_up if v > y else a_dn)
+        out[i] = y
+    return out
+
+
+def hype_curve(music: np.ndarray, range_db: float = 5.0) -> np.ndarray:
+    """0..1 per 50 ms block: 1 in the song's loud, viral part (chorus / drop),
+    0 in the quieter verse / build-up. Based on 1.5 s smoothed loudness."""
+    mono = music.mean(axis=1)
+    n = len(mono) // HYPE_HOP
+    if n < 4:
+        return np.ones(max(n, 1), np.float32)
+    power = (mono[: n * HYPE_HOP].reshape(n, HYPE_HOP) ** 2).mean(axis=1)
+    k = 30                                                # 1.5 s
+    power = np.convolve(np.pad(power, (k // 2, k - k // 2 - 1), mode="edge"), np.ones(k) / k, "valid")
+    db = 10 * np.log10(np.maximum(power, 1e-10))
+    top = float(np.percentile(db, 90))
+    return np.clip((db - (top - range_db)) / range_db, 0, 1).astype(np.float32)
+
+
+def to_samples(curve: np.ndarray, n: int) -> np.ndarray:
+    pos = (np.arange(n) + 0.5) / HYPE_HOP - 0.5
+    return np.interp(pos, np.arange(len(curve)), curve).astype(np.float32)
+
+
+def apply_hype_gain(mix: np.ndarray, hype: np.ndarray, quiet_db: float) -> np.ndarray:
+    """Volume automation: full level in the viral part, `quiet_db` lower elsewhere.
+    Swells up fast when the drop hits (0.25 s), settles back slowly (1.5 s)."""
+    ride = _smooth_follow(hype, attack=5, release=30)
+    gain_db = quiet_db * (1 - ride)
+    return mix * to_samples(10 ** (gain_db / 20), len(mix))[:, None]
 
 
 PENTATONIC = [0, 2, 4, 7, 9, 12, 14, 16]          # major pentatonic, two octaves

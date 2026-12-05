@@ -174,16 +174,20 @@ def _choose_speed(cfg: dict, opts: argparse.Namespace) -> float:
 
 def _build_soundtrack(cfg: dict, track: Path, start: float, seconds: float, speed: float,
                       states: list, outro_from: int, out: Path) -> None:
-    """Muffled while the ball is trapped, loud and bright when rings break."""
+    """Muffled while the ball is trapped, loud and bright when rings break,
+    and the whole mix swells up in the song's viral part (chorus / drop)."""
     fps = cfg["fps"]
     music = audio_mix.load_segment(track, start, seconds, speed, audio.speed_filter)
+    hype = audio_mix.hype_curve(music)
+    log.info("viral part: %.0f%% of the clip", 100 * float((hype > 0.5).mean()))
     if cfg["reactive_audio"]:
         curve = np.array([s.open for s in states], np.float32)
-        mix = audio_mix.apply_reactive_mix(music, curve, fps, cfg)
+        mix = audio_mix.apply_reactive_mix(music, curve, fps, cfg, hype)
         log.info("reactive audio: open %.0f%% of the time", 100 * float((curve[:outro_from] > 0.5).mean()))
     else:
         mix = music
-    if cfg.get("impact_sounds", True):
+    mix = audio_mix.apply_hype_gain(mix, hype, cfg.get("verse_gain_db", -9.0))
+    if cfg.get("impact_sounds", False):
         root = random.choice([392.0, 440.0, 493.9, 523.3, 587.3])   # G4..D5
         mix = audio_mix.add_impact_sounds(mix, states, fps, cfg.get("impact_gain_db", -20.0), root)
     mix = audio_mix.finish(mix, 0.15, cfg["outro_seconds"] * 0.8, cfg["loudness_db"])

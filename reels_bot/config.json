@@ -30,6 +30,7 @@
   "reactive_audio": true,
   "muffle_cutoff_hz": 1000,
   "muffle_gain_db": -5.0,
+  "verse_gain_db": -9.0,
   "open_gain_db": 0.0,
   "open_air_boost": 0.0,
   "loudness_db": -13.0,
@@ -50,6 +51,6 @@
     "THIS GETS CRAZY"
   ],
   "remove_used_songs": true,
-  "impact_sounds": true,
+  "impact_sounds": false,
   "impact_gain_db": -20.0
 }
