@@ -182,11 +182,11 @@ def _build_soundtrack(cfg: dict, track: Path, start: float, seconds: float, spee
     log.info("viral part: %.0f%% of the clip", 100 * float((hype > 0.5).mean()))
     if cfg["reactive_audio"]:
         curve = np.array([s.open for s in states], np.float32)
-        mix = audio_mix.apply_reactive_mix(music, curve, fps, cfg, hype)
+        mix = audio_mix.apply_reactive_mix(music, curve, fps, cfg)
         log.info("reactive audio: open %.0f%% of the time", 100 * float((curve[:outro_from] > 0.5).mean()))
     else:
         mix = music
-    mix = audio_mix.apply_hype_gain(mix, hype, cfg.get("verse_gain_db", -9.0))
+    mix = audio_mix.apply_hype_gain(mix, hype, cfg.get("verse_gain_db", -4.0))
     if cfg.get("impact_sounds", False):
         root = random.choice([392.0, 440.0, 493.9, 523.3, 587.3])   # G4..D5
         mix = audio_mix.add_impact_sounds(mix, states, fps, cfg.get("impact_gain_db", -20.0), root)

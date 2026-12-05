@@ -19,16 +19,12 @@ def load_segment(src: Path, start: float, seconds: float, speed: float, speed_fi
     return np.frombuffer(raw, dtype=np.float32).reshape(-1, 2).copy()
 
 
-def apply_reactive_mix(music: np.ndarray, curve: np.ndarray, fps: int, cfg: dict,
-                       hype: np.ndarray | None = None) -> np.ndarray:
-    """Crossfade between a muffled and a bright version of the music along `curve`.
-    In the viral part (`hype`) the music stays open even while the ball is trapped."""
+def apply_reactive_mix(music: np.ndarray, curve: np.ndarray, fps: int, cfg: dict) -> np.ndarray:
+    """Crossfade between a muffled, quieter version (ball trapped in the ring) and
+    the full, bright music (rings breaking) along `curve`."""
     n = len(music)
     t_samples = np.arange(n) / MIX_SR * fps
-    o = np.interp(t_samples, np.arange(len(curve)), curve).astype(np.float32)
-    if hype is not None:
-        o = np.maximum(o, to_samples(hype, n))
-    o = o[:, None]
+    o = np.interp(t_samples, np.arange(len(curve)), curve).astype(np.float32)[:, None]
     o = o * o * (3 - 2 * o)  # smoothstep: snappier open, softer close
 
     lp = butter(4, cfg["muffle_cutoff_hz"], btype="low", fs=MIX_SR, output="sos")
