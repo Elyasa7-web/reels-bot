@@ -113,6 +113,7 @@ export async function socialPanelApi(path, request, env, url) {
     u.searchParams.set("scope", TT_SCOPE);
     u.searchParams.set("redirect_uri", redirectUri(url, "tiktok"));
     u.searchParams.set("state", state);
+    u.searchParams.set("disable_auto_auth", "1");   // always show the account/consent screen
     return Response.redirect(u.toString(), 302);
   }
   // ---- OAuth callbacks (the owner's browser comes back here, still logged in)
