@@ -150,8 +150,8 @@ async function validSession(request, env) {
 }
 
 // ------------------------------------------------------------------ Pexels (free stock video)
-async function pexelsSearch(key, query, n) {
-  const url = `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&orientation=portrait&size=medium&per_page=${Math.min(40, n * 3)}`;
+async function pexelsSearch(key, query, n, page = 1) {
+  const url = `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&orientation=portrait&size=medium&per_page=${Math.min(40, n * 3)}&page=${page}`;
   const res = await fetch(url, { headers: { authorization: key } });
   if (!res.ok) return { error: res.status, clips: [] };
   const data = await res.json();
@@ -163,6 +163,22 @@ async function pexelsSearch(key, query, n) {
       .filter((f) => f.file_type === "video/mp4" && f.height >= f.width && f.width >= 360)
       .sort((a, b) => Math.abs(a.width - 720) - Math.abs(b.width - 720));
     if (files[0]) clips.push({ id: v.id, url: files[0].link, w: files[0].width, h: files[0].height, dur: v.duration });
+    if (clips.length >= n) break;
+  }
+  return { clips };
+}
+
+// Pixabay videos (free; mostly landscape — the bot crops to portrait)
+async function pixabaySearch(key, query, n, page = 1) {
+  const url = `https://pixabay.com/api/videos/?key=${encodeURIComponent(key)}&q=${encodeURIComponent(query)}&per_page=${Math.max(3, Math.min(50, n * 3))}&page=${page}&safesearch=true`;
+  const res = await fetch(url);
+  if (!res.ok) return { error: res.status, clips: [] };
+  const data = await res.json();
+  const clips = [];
+  for (const h of data.hits || []) {
+    if (h.duration < 4) continue;
+    const f = (h.videos && (h.videos.medium?.url ? h.videos.medium : h.videos.small)) || null;
+    if (f && f.url) clips.push({ id: "px" + h.id, url: f.url, w: f.width, h: f.height, dur: h.duration });
     if (clips.length >= n) break;
   }
   return { clips };
@@ -208,7 +224,13 @@ async function botApi(request, env, url) {
     const key = env.PEXELS_KEY || (await env.KV.get("auth:pexels_key"));
     if (!key) return json({ clips: [], disabled: true });
     const n = Math.max(1, Math.min(12, Number(p.get("n") || 6)));
-    return json(await pexelsSearch(key, (p.get("q") || "nature").slice(0, 80), n));
+    return json(await pexelsSearch(key, (p.get("q") || "nature").slice(0, 80), n, Number(p.get("page") || 1)));
+  }
+  if (action === "pixabay" && request.method === "GET") {
+    const key = env.PIXABAY_KEY || (await env.KV.get("auth:pixabay_key"));
+    if (!key) return json({ clips: [], disabled: true });
+    const n = Math.max(1, Math.min(12, Number(p.get("n") || 6)));
+    return json(await pixabaySearch(key, (p.get("q") || "nature").slice(0, 80), n, Number(p.get("page") || 1)));
   }
   if (action === "broll-file" && request.method === "GET") {
     const name = safeName(p.get("name"));
@@ -312,6 +334,7 @@ async function panelApi(request, env, url) {
     return json({
       github: Boolean(await githubToken(env)),
       pexels: Boolean(env.PEXELS_KEY || (await env.KV.get("auth:pexels_key"))),
+      pixabay: Boolean(env.PIXABAY_KEY || (await env.KV.get("auth:pixabay_key"))),
     });
   }
   if (path === "pexels-key" && method === "POST") {
@@ -320,6 +343,14 @@ async function panelApi(request, env, url) {
     const test = await fetch("https://api.pexels.com/videos/search?query=ocean&per_page=1", { headers: { authorization: key } });
     if (!test.ok) return json({ error: `Pexels anahtarı çalışmadı (${test.status})` }, 400);
     await env.KV.put("auth:pexels_key", key);
+    return json({ ok: true });
+  }
+  if (path === "pixabay-key" && method === "POST") {
+    const { key } = await request.json().catch(() => ({}));
+    if (!key || key.length < 10 || key.length > 200) return json({ error: "Geçersiz anahtar" }, 400);
+    const test = await fetch(`https://pixabay.com/api/videos/?key=${encodeURIComponent(key)}&q=ocean&per_page=3`);
+    if (!test.ok) return json({ error: `Pixabay anahtarı çalışmadı (${test.status})` }, 400);
+    await env.KV.put("auth:pixabay_key", key);
     return json({ ok: true });
   }
   if (path === "github-token" && method === "POST") {

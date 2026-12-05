@@ -73,6 +73,9 @@ progress{width:100%;height:8px;margin-top:8px}
       <div class="meta">Bot, her şarkının türüne ve enerjisine uygun kısa videoları Pexels'ten (ücretsiz, telifsiz) kendisi bulur. Bu videolar <b>sadece top halkaları kırarken</b> halkaların içinde görünür. Anahtarı bir kez yapıştırman yeterli: <a href="https://www.pexels.com/api/" target="_blank" rel="noopener" style="color:var(--acc)">pexels.com/api</a> → ücretsiz hesap → <i>Your API Key</i> → kopyala.</div>
       <div class="row"><input id="pxKey" type="password" placeholder="Pexels API anahtarı" autocomplete="off"></div>
       <div class="row"><button id="pxSave" class="primary">Kaydet</button></div>
+      <div class="meta" style="margin-top:12px"><b>+ Pixabay videoları (isteğe bağlı, daha fazla çeşit)</b> <span id="pbStatus" class="pill">…</span><br><a href="https://pixabay.com/api/docs/" target="_blank" rel="noopener" style="color:var(--acc)">pixabay.com/api/docs</a> → ücretsiz hesap → sayfadaki <i>key</i> değerini kopyala.</div>
+      <div class="row"><input id="pbKey" type="password" placeholder="Pixabay API anahtarı" autocomplete="off"></div>
+      <div class="row"><button id="pbSave">Kaydet</button></div>
     </div>
     <div class="card">
       <b>🎞 Arka plan videoları (isteğe bağlı)</b>
@@ -249,11 +252,18 @@ $("#musicFile").onchange = async (e) => {
 async function loadSettings() {
   const s = await api("settings");
   $("#pxStatus").textContent = s.pexels ? "✅ bağlı" : "❌ anahtar yok";
+  $("#pbStatus").textContent = s.pixabay ? "✅ bağlı" : "— yok";
 }
 $("#pxSave").onclick = async () => {
   try {
     await api("pexels-key", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: $("#pxKey").value.trim() }) });
     $("#pxKey").value = ""; toast("Pexels bağlandı ✅"); loadSettings();
+  } catch (e) { toast(e.message); }
+};
+$("#pbSave").onclick = async () => {
+  try {
+    await api("pixabay-key", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: $("#pbKey").value.trim() }) });
+    $("#pbKey").value = ""; toast("Pixabay bağlandı ✅"); loadSettings();
   } catch (e) { toast(e.message); }
 };
 $("#brollFile").onchange = async (e) => {

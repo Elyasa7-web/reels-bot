@@ -40,7 +40,7 @@
   "footage": true,
   "footage_strength": 0.9,
   "auto_broll": true,
-  "auto_broll_clips": 8,
+  "auto_broll_clips": 10,
   "hook_overlays": [
     "WAIT FOR THE DROP",
     "CAN IT ESCAPE ALL THE RINGS?",

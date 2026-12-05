@@ -176,6 +176,15 @@ class Ball:
             t += dt
         return out
 
+    def bounce_inward(self, angle: float, spin: float) -> None:
+        """Bounce off the closed ring at the end of the tunnel (energy kept)."""
+        self.p = [math.cos(angle) * self.wall, math.sin(angle) * self.wall]
+        v = self._speed_at(self.p[1])
+        vt = max(-0.35 * v, min(0.35 * v, spin * self.wall))
+        vr = math.sqrt(max(v * v - vt * vt, 1.0))
+        nx, ny = math.cos(angle), math.sin(angle)
+        self.v = [-nx * vr - ny * vt, -ny * vr + nx * vt]
+
     def launch_inward(self, angle: float, rnd: random.Random) -> None:
         """Back from the tunnel: start at the wall, heading inward (energy kept)."""
         self.p = [math.cos(angle) * self.wall, math.sin(angle) * self.wall]
@@ -206,6 +215,7 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
     removed_f = 0.0
     w_idx, escaping = 0, False
     esc_rate, esc_target, done_rings, esc_elapsed = 0.0, 0, 0, 0.0
+    esc_ang = 0.0
     trail: list[tuple] = []
     particles: list[list] = []
     impacts: list[list] = []          # [angle, age] for wall light ripples
@@ -217,7 +227,9 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
 
     def start_escape(f: int, win: Window) -> None:
         nonlocal escaping, esc_target, esc_rate, flash, esc_elapsed, shock_age
+        nonlocal esc_ang
         escaping, esc_elapsed, shock_age, flash = True, 0.0, 0.0, 1.0
+        esc_ang = math.atan2(ball.p[1], ball.p[0])
         esc_target = done_rings + win.rings
         esc_rate = win.rings / max(int(0.6 * fps), win.end - f - 3) * fps
 
@@ -263,12 +275,21 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
             removed_prev = int(removed_f)
             removed_f = min(esc_target, removed_f + esc_rate * dt)
             k = int(removed_f)
-            g = gap_at(k, rot)
+            # aim at the gap of the last ring of THIS tunnel (the next ring is the closed blocker)
+            g = gap_at(min(k, esc_target - 1), rot)
             esc_elapsed += dt
-            left = (esc_target - removed_f) / max(esc_rate, 1e-6)
-            out_r = min(62.0, esc_elapsed * 520.0, left * 520.0) + 8.0 * math.sin(t * 5.0) * min(1.0, esc_elapsed * 4)
-            wob = wall + max(0.0, out_r)
-            ball.p = [math.cos(g) * wob, math.sin(g) * wob]
+            # the ball rides with the rotating gap and only drifts toward its centre
+            # (no snapping: it starts exactly where it hit the wall)
+            esc_ang += omega * dt
+            off = _signed(g - esc_ang)
+            if abs(off) > scene.hw * 0.45:
+                esc_ang += off * min(1.0, dt * 5.0)
+            out_r = min(62.0, esc_elapsed * 420.0) + 6.0 * math.sin(t * 5.0) * min(1.0, esc_elapsed * 4)
+            # the closed ring at the end of the tunnel sweeps in and pushes the ball back
+            blocker_r = scene.inner_r + (esc_target - removed_f) * scene.spacing - scene.ball_r - 1.0
+            wob = max(wall, min(wall + max(0.0, out_r), blocker_r))
+            ball.p = [math.cos(esc_ang) * wob, math.sin(esc_ang) * wob]
+            g = esc_ang
             for _ in range(min(4, 2 * (k - removed_prev))):
                 _spawn(particles, rnd, g, wob, 1)
             if k > removed_prev:
@@ -277,7 +298,11 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
                 escaping = False
                 done_rings = esc_target
                 w_idx += 1
-                ball.launch_inward(g, rnd)
+                # real bounce off the closed ring: radial speed flips, the ring's spin
+                # carries a little tangential speed — no random direction change
+                ball.bounce_inward(esc_ang, omega)
+                impacts.append([esc_ang, 0.0])
+                squash, squash_ang = 1.0, esc_ang
                 hits_ahead = ball.predict_hits(2.5, dt)
                 flash = 1.0
         elif playing:
