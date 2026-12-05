@@ -34,7 +34,17 @@ export async function socialStatus(env) {
 }
 
 // ------------------------------------------------------------------ panel (session) routes
-export async function socialPanelApi(path, request, env, url) {
+// Fresh TikTok access token (refresh tokens rotate: the new one is stored every time).
+export async function ttAccessToken(env) {
+  const tt = await env.KV.get("auth:tt", "json");
+  if (!tt?.refresh) return null;
+  const tok = await ttToken(tt, { grant_type: "refresh_token", refresh_token: tt.refresh });
+  if (!tok.access_token) return null;
+  await env.KV.put("auth:tt", JSON.stringify({ ...tt, refresh: tok.refresh_token || tt.refresh }));
+  return tok.access_token;
+}
+
+export async function socialPanelApi(path, request, env, url, helpers = {}) {
   const method = request.method;
   if (path === "social" && method === "GET") return json(await socialStatus(env));
   if (path === "social/app" && method === "POST") {
@@ -115,6 +125,67 @@ export async function socialPanelApi(path, request, env, url) {
     u.searchParams.set("redirect_uri", redirectUri(url, "tiktok"));
     u.searchParams.set("state", state);
     return Response.redirect(u.toString(), 302);
+  }
+  // ---- TikTok "Post to TikTok" screen (Content Posting API UX guidelines)
+  if (path === "social/tt-creator" && method === "GET") {
+    const token = await ttAccessToken(env);
+    if (!token) return json({ error: "TikTok bağlı değil" }, 400);
+    const r = await fetch(`${TT_API}/post/publish/creator_info/query/`, {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json; charset=UTF-8" },
+    });
+    const j = await r.json().catch(() => ({}));
+    if (j.error?.code && j.error.code !== "ok") return json({ error: j.error.message || j.error.code }, 502);
+    const d = j.data || {};
+    return json({
+      nickname: d.creator_nickname, username: d.creator_username, avatar: d.creator_avatar_url,
+      privacy: d.privacy_level_options || [], maxSeconds: d.max_video_post_duration_sec,
+      commentOff: Boolean(d.comment_disabled), duetOff: Boolean(d.duet_disabled), stitchOff: Boolean(d.stitch_disabled),
+    });
+  }
+  if (path === "social/tt-post" && method === "POST") {
+    const b = await request.json().catch(() => ({}));
+    const token = await ttAccessToken(env);
+    if (!token) return json({ error: "TikTok bağlı değil" }, 400);
+    if (!/^\d{1,20}$/.test(String(b.assetId || ""))) return json({ error: "video?" }, 400);
+    const allowed = ["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "SELF_ONLY"];
+    if (!allowed.includes(b.privacy)) return json({ error: "Gizlilik seçilmedi" }, 400);
+    if (b.brandedContent && b.privacy === "SELF_ONLY") return json({ error: "Branded content cannot be private" }, 400);
+    const asset = await helpers.openAsset(String(b.assetId));
+    if (!asset) return json({ error: "Video bulunamadı" }, 404);
+    if (asset.size >= 128 * 1024 * 1024) return json({ error: "Video 128 MB'tan büyük" }, 400);
+    const chunk = Math.min(asset.size, 64 * 1024 * 1024);         // one PUT: last chunk may be up to 128 MB
+    const init = await fetch(`${TT_API}/post/publish/video/init/`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json; charset=UTF-8" },
+      body: JSON.stringify({
+        post_info: {
+          title: String(b.title || "").slice(0, 2200), privacy_level: b.privacy,
+          disable_comment: !b.allowComment, disable_duet: !b.allowDuet, disable_stitch: !b.allowStitch,
+          brand_content_toggle: Boolean(b.brandedContent), brand_organic_toggle: Boolean(b.yourBrand),
+          video_cover_timestamp_ms: 1000,
+        },
+        source_info: { source: "FILE_UPLOAD", video_size: asset.size, chunk_size: chunk, total_chunk_count: 1 },
+      }),
+    });
+    const ij = await init.json().catch(() => ({}));
+    if (!ij.data?.upload_url) return json({ error: ij.error?.message || `init ${init.status}` }, 502);
+    const { readable, writable } = new FixedLengthStream(asset.size);
+    asset.body.pipeTo(writable);
+    const up = await fetch(ij.data.upload_url, {
+      method: "PUT", body: readable,
+      headers: { "content-type": "video/mp4", "content-range": `bytes 0-${asset.size - 1}/${asset.size}` },
+    });
+    if (!up.ok) return json({ error: `upload ${up.status}` }, 502);
+    return json({ ok: true, publishId: ij.data.publish_id });
+  }
+  if (path === "social/tt-status" && method === "GET") {
+    const token = await ttAccessToken(env);
+    const r = await fetch(`${TT_API}/post/publish/status/fetch/`, {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json; charset=UTF-8" },
+      body: JSON.stringify({ publish_id: url.searchParams.get("id") || "" }),
+    });
+    const j = await r.json().catch(() => ({}));
+    return json({ status: j.data?.status || "UNKNOWN", reason: j.data?.fail_reason || null });
   }
   // ---- OAuth callbacks (the owner's browser comes back here, still logged in)
   if (path === "oauth/tiktok/callback") return ttCallback(env, url);

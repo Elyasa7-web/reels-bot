@@ -307,6 +307,19 @@ async function listVideos(env) {
     .filter(Boolean);
 }
 
+// Size + body stream of a release asset (for server-side uploads, e.g. TikTok).
+async function openAsset(env, assetId) {
+  const meta = await github(env, `/releases/assets/${assetId}`);
+  if (!meta.ok) return null;
+  const { size } = await meta.json();
+  const redirect = await github(env, `/releases/assets/${assetId}`, {
+    headers: { accept: "application/octet-stream" }, redirect: "manual",
+  });
+  const location = redirect.headers.get("location");
+  const res = location ? await fetch(location) : redirect;
+  return res.ok && res.body ? { size, body: res.body } : null;
+}
+
 // Stream a private release asset to the phone (Range supported for scrubbing).
 async function serveAsset(request, env, assetId, download) {
   const meta = await github(env, `/releases/assets/${assetId}`);
@@ -338,7 +351,7 @@ async function panelApi(request, env, url) {
   const path = url.pathname.slice("/api/".length);
   const method = request.method;
   const p = url.searchParams;
-  const social = await socialPanelApi(path, request, env, url);
+  const social = await socialPanelApi(path, request, env, url, { openAsset: (id) => openAsset(env, id) });
   if (social) return social;
 
   if (path === "schedule" && method === "GET") return json(await getSchedule(env));

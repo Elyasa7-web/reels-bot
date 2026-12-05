@@ -29,6 +29,7 @@ label{display:block;color:var(--mute);font-size:13px;margin:10px 0 4px}
 .empty{color:var(--mute);text-align:center;padding:40px 10px}
 .hide{display:none}.pill{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line)}
 progress{width:100%;height:8px;margin-top:8px}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:8;overflow:auto;padding:16px}.modal .card{max-width:520px;margin:20px auto}.who{display:flex;align-items:center;gap:10px}.who img{width:44px;height:44px;border-radius:50%}select{width:100%;background:#0f121c;color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px;font:inherit}.chk{display:flex;align-items:center;gap:8px;color:var(--text);font-size:15px;margin:8px 0}.chk input{width:auto}.chk.off{opacity:.45}.legal{font-size:13px;color:var(--mute);margin-top:12px}.legal a{color:var(--acc)}
 </style></head><body>
 <header>
   <h1>Reels <span>Bot</span></h1>
@@ -154,6 +155,26 @@ progress{width:100%;height:8px;margin-top:8px}
     <div class="card"><b>Son çalışmalar</b><div id="runs" class="list"></div></div>
   </section>
 </main>
+<div class="modal hide" id="ttModal"><div class="card">
+  <div class="who"><img id="ttAvatar" alt=""><div><b>Post to TikTok</b><br><small class="meta" id="ttWho"></small></div></div>
+  <video id="ttPreview" controls playsinline style="max-height:40vh;margin-top:10px"></video>
+  <label>Caption</label><textarea id="ttCaption" style="min-height:90px;font-family:inherit"></textarea>
+  <label>Who can view this video</label>
+  <select id="ttPrivacy"><option value="" selected disabled>Select privacy</option></select>
+  <label>Allow users to</label>
+  <label class="chk" id="ttCommentRow"><input type="checkbox" id="ttComment"> Comment</label>
+  <label class="chk" id="ttDuetRow"><input type="checkbox" id="ttDuet"> Duet</label>
+  <label class="chk" id="ttStitchRow"><input type="checkbox" id="ttStitch"> Stitch</label>
+  <label class="chk"><input type="checkbox" id="ttDisclose"> Disclose video content</label>
+  <div id="ttDiscloseBox" class="hide" style="padding-left:24px">
+    <div class="meta">Turn on to disclose that this video promotes goods or services in exchange for something of value.</div>
+    <label class="chk"><input type="checkbox" id="ttYourBrand"> Your brand <small class="meta">(labeled "Promotional content")</small></label>
+    <label class="chk"><input type="checkbox" id="ttBranded"> Branded content <small class="meta">(labeled "Paid partnership")</small></label>
+  </div>
+  <div class="legal" id="ttLegal"></div>
+  <div class="row"><button id="ttCancel">Cancel</button><button class="primary" id="ttPost" disabled>Post</button></div>
+  <div class="meta" id="ttMsg"></div>
+</div></div>
 <div class="toast" id="toast"></div>
 <script>
 const $ = (s) => document.querySelector(s);
@@ -210,6 +231,7 @@ async function loadVideos() {
         <a class="btn primary" href="\${assetUrl(v.mp4.id, true)}" download="\${esc(v.mp4.name)}">⬇️ İndir (orijinal, \${fmtSize(v.mp4.size)})</a>
         <button data-share="\${i}">📲 Galeriye kaydet / Paylaş</button>
       </div>
+      <div class="row"><button data-tt="\${i}">🎵 TikTok'ta paylaş</button></div>
       <div class="row">
         \${v.caption ? '<button data-copy="' + i + '">📋 Açıklamayı kopyala</button>' : ""}
         <button class="danger" data-del="\${esc(v.id)}">🗑 Sil</button>
@@ -217,6 +239,7 @@ async function loadVideos() {
     </div>\`).join("");
   box.querySelectorAll("[data-copy]").forEach((b) => b.onclick = async () => { await navigator.clipboard.writeText(videos[b.dataset.copy].caption); toast("Açıklama kopyalandı"); });
   box.querySelectorAll("[data-share]").forEach((b) => b.onclick = () => shareVideo(videos[b.dataset.share], b));
+  box.querySelectorAll("[data-tt]").forEach((b) => b.onclick = () => openTikTok(videos[b.dataset.tt]));
   box.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
     if (!confirm("Bu video kalıcı olarak silinsin mi?")) return;
     await api("video?id=" + encodeURIComponent(b.dataset.del), { method: "DELETE" }); toast("Silindi"); loadVideos();
@@ -406,6 +429,63 @@ $("#runBtn").onclick = async () => {
   const body = { count: $("#rCount").value, song: $("#rSong").value.trim(), start: $("#rStart").value.trim(), seconds: $("#rSec").value };
   try { await api("run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); toast("Başlatıldı! ~15 dk/video sonra Videolar'da."); setTimeout(loadRuns, 4000); }
   catch (e) { toast(e.message); }
+};
+
+// ---- Post to TikTok (follows TikTok's Content Posting API UX rules: creator shown,
+// no default privacy, interactions off by default, disclosure, consent text)
+const TT_LABELS = { PUBLIC_TO_EVERYONE: "Everyone", MUTUAL_FOLLOW_FRIENDS: "Friends", FOLLOWER_OF_CREATOR: "Followers", SELF_ONLY: "Only me" };
+let ttVideo = null;
+function ttUpdate() {
+  const branded = $("#ttBranded").checked, disclose = $("#ttDisclose").checked;
+  $("#ttDiscloseBox").classList.toggle("hide", !disclose);
+  const self = [...$("#ttPrivacy").options].find((o) => o.value === "SELF_ONLY");
+  if (self) { self.disabled = disclose && branded; if (self.disabled && self.selected) $("#ttPrivacy").value = ""; }
+  const needType = disclose && !branded && !$("#ttYourBrand").checked;
+  $("#ttPost").disabled = !$("#ttPrivacy").value || needType;
+  const music = '<a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank">Music Usage Confirmation</a>';
+  const bc = '<a href="https://www.tiktok.com/legal/page/global/bc-policy/en" target="_blank">Branded Content Policy</a>';
+  $("#ttLegal").innerHTML = "By posting, you agree to TikTok's " + (disclose && branded ? bc + " and " : "") + music + ".";
+  $("#ttMsg").textContent = needType ? "You need to indicate if your content promotes yourself, a third party, or both." : "";
+}
+async function openTikTok(v) {
+  ttVideo = v;
+  $("#ttMsg").textContent = "";
+  $("#ttModal").classList.remove("hide");
+  $("#ttPreview").src = assetUrl(v.mp4.id);
+  $("#ttCaption").value = (v.caption || "").trim();
+  ["ttComment", "ttDuet", "ttStitch", "ttDisclose", "ttYourBrand", "ttBranded"].forEach((id) => { $("#" + id).checked = false; });
+  try {
+    const c = await api("social/tt-creator");
+    $("#ttAvatar").src = c.avatar || "";
+    $("#ttWho").textContent = "Posting to " + (c.nickname || "") + (c.username ? " (@" + c.username + ")" : "");
+    $("#ttPrivacy").innerHTML = '<option value="" selected disabled>Select privacy</option>' +
+      c.privacy.map((p) => '<option value="' + esc(p) + '">' + esc(TT_LABELS[p] || p) + "</option>").join("");
+    [["Comment", c.commentOff], ["Duet", c.duetOff], ["Stitch", c.stitchOff]].forEach(([n, off]) => {
+      $("#tt" + n).disabled = off; $("#tt" + n + "Row").classList.toggle("off", off);
+    });
+  } catch (e) { $("#ttMsg").textContent = "TikTok: " + e.message; }
+  ttUpdate();
+}
+["ttPrivacy", "ttDisclose", "ttYourBrand", "ttBranded"].forEach((id) => { $("#" + id).onchange = ttUpdate; });
+$("#ttCancel").onclick = () => { $("#ttModal").classList.add("hide"); $("#ttPreview").pause(); };
+$("#ttPost").onclick = async () => {
+  const btn = $("#ttPost");
+  btn.disabled = true; $("#ttMsg").textContent = "Uploading to TikTok…";
+  try {
+    const r = await api("social/tt-post", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+      assetId: ttVideo.mp4.id, title: $("#ttCaption").value, privacy: $("#ttPrivacy").value,
+      allowComment: $("#ttComment").checked, allowDuet: $("#ttDuet").checked, allowStitch: $("#ttStitch").checked,
+      yourBrand: $("#ttDisclose").checked && $("#ttYourBrand").checked, brandedContent: $("#ttDisclose").checked && $("#ttBranded").checked,
+    }) });
+    $("#ttMsg").textContent = "Uploaded. TikTok is processing your video — it can take a few minutes to appear on your profile.";
+    for (let i = 0; i < 30; i++) {
+      await new Promise((res) => setTimeout(res, 5000));
+      const st = await api("social/tt-status?id=" + encodeURIComponent(r.publishId));
+      if (st.status === "PUBLISH_COMPLETE") { $("#ttMsg").textContent = "✅ Posted to TikTok."; break; }
+      if (st.status === "FAILED") { $("#ttMsg").textContent = "❌ TikTok: " + (st.reason || "failed"); break; }
+      $("#ttMsg").textContent = "Processing on TikTok… (" + st.status + ")";
+    }
+  } catch (e) { $("#ttMsg").textContent = "❌ " + e.message; btn.disabled = false; }
 };
 
 async function start() {
