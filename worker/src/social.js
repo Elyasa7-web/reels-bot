@@ -2,11 +2,12 @@
 //
 // The owner connects each account ONCE from the panel with the platform's own
 // consent screen (OAuth). Tokens are stored in KV and never shown anywhere.
-//   Instagram: "Instagram API with Instagram Login" (professional account)
+//   Instagram: "Instagram API with Unified Login" (Facebook Login for Business
+//              configuration → Business Integration System User token, never expires)
 //   YouTube:   Data API v3, scope youtube.upload
 // GitHub Actions asks the Worker to publish after each daily video.
 
-const IG_GRAPH = "https://graph.instagram.com/v21.0";
+const IG_GRAPH = "https://graph.facebook.com/v27.0";
 const YT_SCOPE = "https://www.googleapis.com/auth/youtube.upload";
 
 const json = (data, status = 200) =>
@@ -19,7 +20,7 @@ export async function socialStatus(env) {
     env.KV.get("auth:ig", "json"), env.KV.get("auth:yt", "json"), env.KV.get("settings:autopost", "json"),
   ]);
   return {
-    instagram: { appSet: Boolean(ig?.appId), connected: Boolean(ig?.token), username: ig?.username || null },
+    instagram: { appSet: Boolean(ig?.appId && ig?.appSecret && ig?.configId), connected: Boolean(ig?.token), username: ig?.username || null },
     youtube: { appSet: Boolean(yt?.clientId), connected: Boolean(yt?.refresh), channel: yt?.channel || null },
     autopost: cfg || { instagram: true, youtube: true },
   };
@@ -33,9 +34,13 @@ export async function socialPanelApi(path, request, env, url) {
     // the owner pastes the app id/secret of their own Meta / Google app once
     const b = await request.json().catch(() => ({}));
     if (b.platform === "instagram") {
-      if (!/^\d{6,20}$/.test(b.appId || "") || !(b.appSecret || "").length) return json({ error: "App ID / Secret eksik" }, 400);
+      // Meta app id + secret + the Unified-login configuration id (config_id is not secret)
       const cur = (await env.KV.get("auth:ig", "json")) || {};
-      await env.KV.put("auth:ig", JSON.stringify({ ...cur, appId: b.appId, appSecret: b.appSecret }));
+      const appId = (b.appId || cur.appId || "").trim(), appSecret = (b.appSecret || cur.appSecret || "").trim();
+      const configId = (b.configId || cur.configId || "").trim();
+      if (!/^\d{6,20}$/.test(appId) || !appSecret) return json({ error: "Meta App ID / App Secret eksik" }, 400);
+      if (configId && !/^\d{6,24}$/.test(configId)) return json({ error: "Configuration ID sadece rakam olmalı" }, 400);
+      await env.KV.put("auth:ig", JSON.stringify({ ...cur, appId, appSecret, configId }));
     } else if (b.platform === "youtube") {
       if (!(b.appId || "").endsWith(".apps.googleusercontent.com") || !(b.appSecret || "").length) {
         return json({ error: "Client ID '.apps.googleusercontent.com' ile bitmeli" }, 400);
@@ -63,11 +68,13 @@ export async function socialPanelApi(path, request, env, url) {
   if (path === "oauth/instagram/start") {
     const ig = await env.KV.get("auth:ig", "json");
     if (!ig?.appId) return new Response("Önce Instagram App ID/Secret kaydet.", { status: 400 });
-    const u = new URL("https://www.instagram.com/oauth/authorize");
+    if (!ig.configId) return new Response("Önce Configuration ID kaydet.", { status: 400 });
+    const u = new URL("https://www.facebook.com/dialog/oauth");
     u.searchParams.set("client_id", ig.appId);
+    u.searchParams.set("config_id", ig.configId);
     u.searchParams.set("redirect_uri", redirectUri(url, "instagram"));
     u.searchParams.set("response_type", "code");
-    u.searchParams.set("scope", "instagram_business_basic,instagram_business_content_publish");
+    u.searchParams.set("prompt", "login");
     return Response.redirect(u.toString(), 302);
   }
   if (path === "oauth/youtube/start") {
@@ -96,21 +103,20 @@ async function igCallback(env, url) {
   const code = url.searchParams.get("code");
   const ig = (await env.KV.get("auth:ig", "json")) || {};
   if (!code || !ig.appId) return done("❌ Instagram bağlantısı iptal edildi.");
-  const form = new URLSearchParams({
-    client_id: ig.appId, client_secret: ig.appSecret, grant_type: "authorization_code",
-    redirect_uri: redirectUri(url, "instagram"), code,
+  // Unified login: server-to-server code exchange → Business Integration System User token
+  const q = new URLSearchParams({
+    client_id: ig.appId, client_secret: ig.appSecret, code, redirect_uri: redirectUri(url, "instagram"),
   });
-  const r1 = await fetch("https://api.instagram.com/oauth/access_token", { method: "POST", body: form });
-  const short = await r1.json().catch(() => ({}));
-  if (!r1.ok || !short.access_token) return done("❌ Instagram token alınamadı: " + (short.error_message || r1.status));
-  const r2 = await fetch(`https://graph.instagram.com/access_token?grant_type=ig_exchange_token&client_secret=${encodeURIComponent(ig.appSecret)}&access_token=${encodeURIComponent(short.access_token)}`);
-  const long = await r2.json().catch(() => ({}));
-  const token = long.access_token || short.access_token;
-  const me = await (await fetch(`${IG_GRAPH}/me?fields=user_id,username&access_token=${encodeURIComponent(token)}`)).json().catch(() => ({}));
-  await env.KV.put("auth:ig", JSON.stringify({
-    ...ig, token, userId: String(me.user_id || short.user_id), username: me.username || null, refreshed: Date.now(),
-  }));
-  return done(`✅ Instagram bağlandı${me.username ? " (@" + me.username + ")" : ""}. Günlük videolar otomatik paylaşılacak.`);
+  const r1 = await fetch(`${IG_GRAPH}/oauth/access_token?${q}`);
+  const tok = await r1.json().catch(() => ({}));
+  if (!r1.ok || !tok.access_token) return done("❌ Instagram token alınamadı: " + (tok.error?.message || r1.status));
+  const token = tok.access_token;
+  const r2 = await fetch(`${IG_GRAPH}/me/assigned_instagram_accounts?fields=id,username&access_token=${encodeURIComponent(token)}`);
+  const accts = (await r2.json().catch(() => ({}))).data || [];
+  if (!accts.length) return done("❌ Giriş tamam ama hiçbir Instagram hesabı paylaşılmadı. Tekrar bağlan ve whisperr.music hesabını seç.");
+  const pick = accts.find((a) => /whisperr/i.test(a.username || "")) || accts[0];
+  await env.KV.put("auth:ig", JSON.stringify({ ...ig, token, userId: String(pick.id), username: pick.username || null }));
+  return done(`✅ Instagram bağlandı${pick.username ? " (@" + pick.username + ")" : ""}. Günlük videolar otomatik paylaşılacak.`);
 }
 
 async function ytCallback(env, url) {
@@ -130,14 +136,9 @@ async function ytCallback(env, url) {
   return done("✅ YouTube bağlandı. Günlük videolar Shorts olarak otomatik yüklenecek.");
 }
 
-// Instagram long-lived tokens last 60 days: refresh when older than 20 days.
-export async function refreshInstagram(env) {
-  const ig = await env.KV.get("auth:ig", "json");
-  if (!ig?.token || Date.now() - (ig.refreshed || 0) < 20 * 864e5) return;
-  const r = await fetch(`https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(ig.token)}`);
-  const j = await r.json().catch(() => ({}));
-  if (j.access_token) await env.KV.put("auth:ig", JSON.stringify({ ...ig, token: j.access_token, refreshed: Date.now() }));
-}
+// Unified-login system-user tokens never expire, so nothing to refresh. Kept so the
+// daily cron call in index.js stays harmless.
+export async function refreshInstagram() {}
 
 // ------------------------------------------------------------------ bot (GitHub Actions) routes
 export async function socialBotApi(action, request, env) {

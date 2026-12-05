@@ -12,6 +12,7 @@ import urllib.request
 from pathlib import Path
 
 import cloud_sync
+import social_meta
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "output"
@@ -70,7 +71,8 @@ def post_instagram(video_url: str, caption: str) -> None:
     print("instagram: timed out waiting for processing")
 
 
-def post_youtube(path: Path, title: str, description: str) -> None:
+def post_youtube(path: Path, title: str, description: str, tags: list[str] | None = None,
+                 category: str = "24") -> None:
     res = _bot("GET", "social/yt-token")
     if res.get("skipped"):
         print("youtube: not connected / turned off -> skipped")
@@ -81,7 +83,7 @@ def post_youtube(path: Path, title: str, description: str) -> None:
         return
     meta = {
         "snippet": {"title": title[:95], "description": description[:4900],
-                    "tags": ["shorts", "satisfying", "ballsimulation"], "categoryId": "24"},
+                    "tags": tags or ["shorts", "satisfying", "ballsimulation"], "categoryId": category},
         "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False},
     }
     size = path.stat().st_size
@@ -103,17 +105,21 @@ def main() -> None:
         base = mp4.stem
         caption = (OUT / f"{base}.txt").read_text("utf-8") if (OUT / f"{base}.txt").exists() else ""
         hook = caption.strip().splitlines()[0] if caption.strip() else "Can it escape all the rings?"
+        meta = social_meta.read(OUT / f"{base}.social.json") or {}
+        ig = meta.get("instagram", {})
+        yt = meta.get("youtube", {})
         print(f"== {base}")
         try:
             aid = _asset_id(base)
             if aid:
-                post_instagram(f"{os.environ['WORKER_URL'].rstrip('/')}/pub/v/{aid}.mp4", caption)
+                post_instagram(f"{os.environ['WORKER_URL'].rstrip('/')}/pub/v/{aid}.mp4", ig.get("caption", caption))
             else:
                 print("instagram: release asset not found -> skipped")
         except Exception as exc:  # noqa: BLE001 — never fail the workflow
             print("instagram error:", exc)
         try:
-            post_youtube(mp4, f"{hook} #shorts", caption)
+            post_youtube(mp4, yt.get("title", f"{hook} #shorts"), yt.get("description", caption),
+                         yt.get("tags"), yt.get("categoryId", "24"))
         except Exception as exc:  # noqa: BLE001
             print("youtube error:", exc)
 

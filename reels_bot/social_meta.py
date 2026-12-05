@@ -1,0 +1,100 @@
+"""Platform-specific titles, captions and tags for each video.
+
+Each platform rewards different things, so one caption does not fit all:
+  Instagram Reels  - hook + song + call to action; Instagram shows at most 5 hashtags.
+  YouTube Shorts   - searchable title (<=100 chars, ends with #shorts), a fuller
+                     description, and hidden keyword tags (<=500 chars in total).
+  TikTok           - short punchy caption, 3-5 hashtags incl. #fyp.
+The result is written next to the video as <name>.social.json and read by
+publish_social.py. The plain <name>.txt caption stays for the phone panel.
+"""
+from __future__ import annotations
+
+import json
+import random
+from pathlib import Path
+
+ACCOUNT = "@whisperr.music"
+IG_MAX_TAGS = 5
+YT_TITLE_MAX = 100
+YT_TAGS_MAX_CHARS = 480          # API limit is 500; keep a margin for separators
+
+BASE_IG = ["#satisfying", "#ballsimulation", "#reels", "#oddlysatisfying"]
+BASE_TT = ["#fyp", "#satisfying", "#ballsimulation", "#music"]
+BASE_YT_HASHTAGS = ["#shorts", "#satisfying", "#ballsimulation"]
+YT_KEYWORDS = [
+    "ball simulation", "ring escape", "satisfying", "oddly satisfying", "bouncing ball",
+    "physics simulation", "satisfying video", "music visualizer", "sped up", "shorts",
+]
+IG_CTAS = [
+    f"Follow {ACCOUNT} for a new loop every day 🎧",
+    "Comment the song you want next 👇",
+    "Send this to someone who needs it 🔁",
+    "Save it for later 📌",
+]
+TT_CTAS = ["song request? comment 👇", "follow for daily loops 🎧", "wait for it… 👀"]
+YT_CTAS = [
+    "Subscribe for a new satisfying ring escape every day 🔔",
+    "Comment the next song you want to see 👇",
+]
+
+
+def _song_label(track_stem: str, speed: float) -> str:
+    return track_stem + (" (Sped Up)" if speed != 1.0 else "")
+
+
+def _dedupe(tags: list[str]) -> list[str]:
+    return list(dict.fromkeys(t for t in tags if t))
+
+
+def _fit_title(hook: str, song: str) -> str:
+    """'<Hook> | <song> #shorts', trimmed so it never exceeds the YouTube limit."""
+    suffix = " #shorts"
+    title = f"{hook} | {song}{suffix}"
+    if len(title) <= YT_TITLE_MAX:
+        return title
+    room = YT_TITLE_MAX - len(suffix) - len(hook) - 4
+    return f"{hook} | {song[:max(room, 0)].rstrip()}…{suffix}"[:YT_TITLE_MAX]
+
+
+def _yt_tags(song: str, genre_words: list[str]) -> list[str]:
+    tags, used = [], 0
+    for t in _dedupe([song.lower()] + genre_words + YT_KEYWORDS):
+        if used + len(t) + 1 > YT_TAGS_MAX_CHARS:
+            break
+        tags.append(t)
+        used += len(t) + 1
+    return tags
+
+
+def build(hook: str, track_stem: str, speed: float, rings: int,
+          genre_tags: list[str], rnd: random.Random) -> dict:
+    """Return {'instagram': {...}, 'youtube': {...}, 'tiktok': {...}} for one video."""
+    song = _song_label(track_stem, speed)
+    genre_words = [t.lstrip("#") for t in genre_tags]
+    ig_tags = _dedupe(genre_tags[:2] + BASE_IG)[:IG_MAX_TAGS]
+    tt_tags = _dedupe(BASE_TT[:1] + genre_tags[:1] + BASE_TT[1:])[:5]
+    yt_hashtags = _dedupe(BASE_YT_HASHTAGS + genre_tags[:2])
+    return {
+        "instagram": {
+            "caption": f"{hook}\n\n🎵 {song}\n🎯 {rings} rings\n\n{rnd.choice(IG_CTAS)}\n\n{' '.join(ig_tags)}",
+        },
+        "youtube": {
+            "title": _fit_title(hook[:1].upper() + hook[1:], song),
+            "description": (f"{hook}\n\n🎵 Song: {song}\n🎯 Rings: {rings}\n\n{rnd.choice(YT_CTAS)}\n\n"
+                            f"{' '.join(yt_hashtags)}"),
+            "tags": _yt_tags(song, genre_words),
+            "categoryId": "24",                          # Entertainment
+        },
+        "tiktok": {
+            "caption": f"{hook} 🎵 {song} — {rnd.choice(TT_CTAS)} {' '.join(tt_tags)}"[:2200],
+        },
+    }
+
+
+def write(path: Path, meta: dict) -> None:
+    path.write_text(json.dumps(meta, ensure_ascii=False, indent=1), "utf-8")
+
+
+def read(path: Path) -> dict | None:
+    return json.loads(path.read_text("utf-8")) if path.exists() else None

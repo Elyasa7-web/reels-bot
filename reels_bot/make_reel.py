@@ -20,6 +20,7 @@ from pathlib import Path
 import audio
 import audio_mix
 import broll_auto
+import social_meta
 import footage
 import numpy as np
 import selection
