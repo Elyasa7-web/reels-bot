@@ -34,12 +34,17 @@ Her video için:
 ━━━━━━━━━━━━━━━━━━
 🎵 *4) MÜZİK NASIL EKLENİR? (Müzik sekmesi)*
 ━━━━━━━━━━━━━━━━━━
+• *Toplu yükleme (bilgisayar, en kolayı):* Masaüstü → ReelsBot → *muzik_ekle* klasörüne
+  istediğin kadar şarkı at → *toplu_muzik_yukle.bat* dosyasına çift tıkla. Hepsi yüklenir
+  (büyük / farklı formattaki dosyalar otomatik mp3'e çevrilir).
+• Panelde *klasör seç* ile bütün bir klasörü de yükleyebilirsin.
 • *Şarkı yükle* butonuna bas → telefonundaki *mp3 / m4a* dosyasını seç.
   (Birden fazla seçebilirsin, şarkı başına en fazla 25 MB.)
 • Dosya adı videoda şarkı adı olarak yazılır.
   Örn: "twenty one pilots - Stressed Out.mp3"
 • *YouTube linki vermiyorsun* – şarkının dosyası telefonunda/bilgisayarında olmalı.
-• Bot her sabah bu listeden *rastgele* seçer (son 10 videoda kullanılanı tekrar etmez).
+• Bot her videoda bu listeden *rastgele* bir şarkı seçer ve kullandıktan sonra *listeden siler*
+  (aynı şarkı iki kez kullanılmaz). Liste azalınca yeni şarkı ekle.
 • Silmek için şarkının yanındaki *Sil*.
 
 🎞 *Arka plan videoları (isteğe bağlı)* – aynı sekmede:

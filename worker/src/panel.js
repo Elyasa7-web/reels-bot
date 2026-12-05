@@ -65,6 +65,8 @@ progress{width:100%;height:8px;margin-top:8px}
       <b>Şarkı yükle</b>
       <div class="meta">mp3 / m4a / wav (en fazla 25 MB) — telefondan da seçebilirsin. Dosya adı, videodaki şarkı adı olur.</div>
       <div class="row"><input type="file" id="musicFile" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg" multiple></div>
+      <div class="meta">💻 Bilgisayardan <b>bütün bir klasörü</b> yüklemek için:</div>
+      <div class="row"><input type="file" id="musicFolder" webkitdirectory directory multiple></div>
       <progress id="upProg" class="hide" max="100" value="0"></progress>
     </div>
     <div class="card"><b>Şarkılar</b><div id="musicList" class="list"></div></div>
@@ -239,12 +241,17 @@ async function loadMusic() {
     await api("broll?name=" + encodeURIComponent(b.dataset.bname), { method: "DELETE" }); loadMusic();
   });
 }
+$("#musicFolder").onchange = (e) => $("#musicFile").onchange(e);
 $("#musicFile").onchange = async (e) => {
-  const files = [...e.target.files]; const prog = $("#upProg");
+  const files = [...e.target.files].filter((f) => /\.(mp3|m4a|wav|flac|ogg|opus|aac)$/i.test(f.name));
+  if (!files.length) return toast("Şarkı dosyası bulunamadı");
+  const prog = $("#upProg");
   prog.classList.remove("hide");
   for (const [i, f] of files.entries()) {
     prog.value = (i / files.length) * 100;
-    try { await api("music?name=" + encodeURIComponent(f.name), { method: "PUT", body: f }); toast("Yüklendi: " + f.name); }
+    if (f.size > 25 * 1024 * 1024) { toast(f.name + ": 25 MB'tan büyük, atlandı"); continue; }
+    toast("Yükleniyor " + (i + 1) + "/" + files.length + ": " + f.name);
+    try { await api("music?name=" + encodeURIComponent(f.name), { method: "PUT", body: f }); }
     catch (err) { toast(f.name + ": " + err.message); }
   }
   prog.classList.add("hide"); e.target.value = ""; loadMusic();
