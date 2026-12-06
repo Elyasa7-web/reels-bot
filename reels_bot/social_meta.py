@@ -26,16 +26,22 @@ YT_KEYWORDS = [
     "ball simulation", "ring escape", "satisfying", "oddly satisfying", "bouncing ball",
     "physics simulation", "satisfying video", "music visualizer", "sped up", "shorts",
 ]
+# Every post asks for the next song: comments push reach, and the answers fill the queue.
+SONG_ASKS = [
+    "🎶 Which song should be next? Write it in the comments 👇",
+    "🎶 Drop the next song in the comments 👇",
+    "🎶 Next song? You choose — comment below 👇",
+]
+TT_SONG_ASKS = ["which song next? comment 👇", "drop the next song 👇", "you pick the next song 👇"]
 IG_CTAS = [
     f"Follow {ACCOUNT} for a new loop every day 🎧",
-    "Comment the song you want next 👇",
     "Send this to someone who needs it 🔁",
     "Save it for later 📌",
 ]
-TT_CTAS = ["song request? comment 👇", "follow for daily loops 🎧", "wait for it… 👀"]
+TT_CTAS = ["follow for daily loops 🎧", "wait for it… 👀", "send it to a friend 🔁"]
 YT_CTAS = [
     "Subscribe for a new satisfying ring escape every day 🔔",
-    "Comment the next song you want to see 👇",
+    "Send this to someone who needs it 🔁",
 ]
 
 
@@ -80,17 +86,20 @@ def build(hook: str, track_stem: str, speed: float, rings: int,
     yt_hashtags = _dedupe(BASE_YT_HASHTAGS + genre_tags[:2])
     return {
         "instagram": {
-            "caption": f"{day}{hook}\n\n🎵 {song}\n🎯 {rings} rings\n\n{rnd.choice(IG_CTAS)}\n\n{' '.join(ig_tags)}",
+            "caption": (f"{day}{hook}\n\n🎵 {song}\n🎯 {rings} rings\n\n{rnd.choice(SONG_ASKS)}\n"
+                        f"{rnd.choice(IG_CTAS)}\n\n{' '.join(ig_tags)}"),
         },
         "youtube": {
             "title": _fit_title(f"Day {episode}: {yt_hook}" if episode else yt_hook, song),
-            "description": (f"{hook}\n\n🎵 Song: {song}\n🎯 Rings: {rings}\n\n{rnd.choice(YT_CTAS)}\n\n"
+            "description": (f"{hook}\n\n🎵 Song: {song}\n🎯 Rings: {rings}\n\n{rnd.choice(SONG_ASKS)}\n"
+                            f"{rnd.choice(YT_CTAS)}\n\n"
                             f"{' '.join(yt_hashtags)}"),
             "tags": _yt_tags(song, genre_words),
             "categoryId": "24",                          # Entertainment
         },
         "tiktok": {
-            "caption": f"{day}{hook} 🎵 {song} — {rnd.choice(TT_CTAS)} {' '.join(tt_tags)}"[:2200],
+            "caption": (f"{day}{hook} 🎵 {song} — {rnd.choice(TT_SONG_ASKS)} {rnd.choice(TT_CTAS)} "
+                        f"{' '.join(tt_tags)}")[:2200],
         },
     }
 

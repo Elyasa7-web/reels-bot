@@ -120,9 +120,10 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
                                       cfg.get("auto_broll_clips", 8))
         fx["footage"] = footage.build(clips, seconds, cfg["width"], cfg["height"],
                                       random.randrange(1 << 30), foot_file)["path"]
-    # thumbnail: a third into the finale escape (rings flying, footage showing)
+    # cover / thumbnail: the finale breakout moment (also sent to Instagram + TikTok)
     fin = windows[-1]
-    thumb_idx = fin.start + (fin.end - fin.start) // 3
+    thumb_idx = _cover_frame(states, fin, fps)
+    cover_ms = int(thumb_idx * 1000 / fps)
     try:
         _encode(cfg, scene, theme, feats, fx, states, mix_wav, video, base.with_suffix(".jpg"), thumb_idx)
     finally:
@@ -133,7 +134,7 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
 
     if pick.from_queue_line:
         selection.consume_queue_line(ROOT / "queue.txt", pick.from_queue_line)
-    _write_caption(cfg, base, track, speed, scene.rings, episode)
+    _write_caption(cfg, base, track, speed, scene.rings, episode, cover_ms)
     if opts.remove_song and cfg.get("remove_used_songs", True) and os.environ.get("WORKER_URL"):
         import cloud_sync
         cloud_sync.remove_music(track.name)       # never pick this song again
@@ -144,6 +145,21 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
                               "mode": mode, "shape": shape, "trail": fx.get("trail"), "theme2": fx.get("theme2"),
                               "episode": episode, "seconds": round(seconds, 1)})
     return video
+
+
+COVER_AFTER_BREAKOUT_S = 0.4   # flash + shake are over, shockwave and speed lines at full
+
+
+def _cover_frame(states: list, fin, fps: int) -> int:
+    """Most dramatic clean frame: just after the ball breaks out for the finale."""
+    lo = max(0, fin.start - int(0.4 * fps))      # the escape can start a little early
+    for i in range(lo, len(states)):
+        st = states[i]
+        if st.outro >= 0:
+            break
+        if st.open > 0.9 and st.shock_age >= COVER_AFTER_BREAKOUT_S:
+            return i
+    return fin.start + (fin.end - fin.start) // 3
 
 
 def _scale_windows(windows: list, total: int) -> list:
@@ -241,7 +257,7 @@ def _encode(cfg: dict, scene: Scene, theme: str, feats: dict, fx: dict, states: 
 
 
 def _write_caption(cfg: dict, base: Path, track: Path, speed: float, rings: int,
-                   episode: int | None) -> None:
+                   episode: int | None, cover_ms: int | None = None) -> None:
     """Plain caption (.txt, phone panel) + per-platform titles/captions (.social.json)."""
     hook = random.choice(cfg["hooks"])
     genre = broll_auto.genre_tags(track.stem)
@@ -250,6 +266,8 @@ def _write_caption(cfg: dict, base: Path, track: Path, speed: float, rings: int,
     day = f"Day {episode} · " if episode else ""
     base.with_suffix(".txt").write_text(f"{day}{hook}\n\n🎵 {song}\n{rings} rings\n\n{tags}\n", "utf-8")
     meta = social_meta.build(hook, track.stem, speed, rings, genre, random.Random(), episode)
+    if cover_ms is not None:
+        meta["cover_ms"] = cover_ms
     social_meta.write(base.with_suffix(".social.json"), meta)
 
 

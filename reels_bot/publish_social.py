@@ -49,8 +49,11 @@ def _asset_id(base: str) -> int | None:
     return None
 
 
-def post_instagram(video_url: str, caption: str) -> str | None:
-    res = _bot("POST", "social/ig-create", {"video_url": video_url, "caption": caption})
+def post_instagram(video_url: str, caption: str, cover_ms: int | None = None) -> str | None:
+    body = {"video_url": video_url, "caption": caption}
+    if cover_ms is not None:
+        body["thumb_offset"] = int(cover_ms)          # Reel cover = this frame
+    res = _bot("POST", "social/ig-create", body)
     if res.get("skipped"):
         print("instagram: not connected / turned off -> skipped")
         return
@@ -132,7 +135,7 @@ def _tt(method: str, path: str, token: str, body: dict | None = None) -> dict:
     return data.get("data", {})
 
 
-def post_tiktok(path: Path, caption: str) -> str | None:
+def post_tiktok(path: Path, caption: str, cover_ms: int | None = None) -> str | None:
     res = _bot("GET", "social/tt-token")
     if res.get("skipped"):
         print("tiktok: not connected / turned off -> skipped")
@@ -149,7 +152,7 @@ def post_tiktok(path: Path, caption: str) -> str | None:
     init = _tt("POST", "/post/publish/video/init/", token, {
         "post_info": {"title": caption[:2200], "privacy_level": privacy,
                       "disable_comment": False, "disable_duet": False, "disable_stitch": False,
-                      "video_cover_timestamp_ms": 1000},
+                      "video_cover_timestamp_ms": int(cover_ms) if cover_ms is not None else 1000},
         "source_info": {"source": "FILE_UPLOAD", "video_size": size,
                         "chunk_size": ranges[0][1] - ranges[0][0] + 1, "total_chunk_count": len(ranges)},
     })
@@ -187,7 +190,8 @@ def main() -> None:
             aid = _asset_id(base)
             if aid:
                 stats.record_post(mp4.name, "instagram", post_instagram(
-                    f"{os.environ['WORKER_URL'].rstrip('/')}/pub/v/{aid}.mp4", ig.get("caption", caption)))
+                    f"{os.environ['WORKER_URL'].rstrip('/')}/pub/v/{aid}.mp4", ig.get("caption", caption),
+                    meta.get("cover_ms")))
             else:
                 print("instagram: release asset not found -> skipped")
         except Exception as exc:  # noqa: BLE001 — never fail the workflow
@@ -199,7 +203,7 @@ def main() -> None:
         except Exception as exc:  # noqa: BLE001
             print("youtube error:", exc)
         try:
-            stats.record_post(mp4.name, "tiktok", post_tiktok(mp4, tt.get("caption", caption)))
+            stats.record_post(mp4.name, "tiktok", post_tiktok(mp4, tt.get("caption", caption), meta.get("cover_ms")))
         except Exception as exc:  # noqa: BLE001
             print("tiktok error:", exc)
 
