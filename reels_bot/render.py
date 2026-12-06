@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw, ImageFont
 from scipy.ndimage import gaussian_filter
 
 import effects
-from sim import FrameState, Scene
+from sim import FrameState, Scene, shape_norm, wall_scale
 
 THEMES = {
     "aurora": {"a": (40, 230, 190), "b": (170, 100, 255), "c": (70, 150, 255), "glow": 0.22, "core": (8, 12, 28)},
@@ -36,14 +36,17 @@ def init_worker(w: int, h: int, scene: Scene, theme_name: str, audio: dict, fx: 
     ys, xs = np.mgrid[0:h, 0:w]
     cx, cy = w / 2, h / 2
     dx, dy = (xs - cx).astype(np.float32), (ys - cy).astype(np.float32)
-    r = np.sqrt(dx * dx + dy * dy)
+    r_eu = np.sqrt(dx * dx + dy * dy)
+    theta = np.arctan2(dy, dx).astype(np.float32)
+    # ring geometry works in the shape's norm: circles, squares, hexagons… alike
+    r = shape_norm(r_eu, theta, scene.sides, scene.shape_phase).astype(np.float32)
     th = THEMES[theme_name]
-    vig = 1.0 - 0.45 * np.clip((r / (0.5 * math.hypot(w, h))) ** 2, 0, 1)
+    vig = 1.0 - 0.45 * np.clip((r_eu / (0.5 * math.hypot(w, h))) ** 2, 0, 1)
     _G.update(
-        w=w, h=h, cx=cx, cy=cy, r=r, theta=np.arctan2(dy, dx).astype(np.float32), scene=scene,
+        w=w, h=h, cx=cx, cy=cy, r=r, theta=theta, scene=scene,
         offs=np.asarray(scene.offsets, np.float32), theme=th, audio=audio, fx=fx,
         font=_load_font(120), outside=r >= scene.inner_r,
-        falloff=np.clip(1.25 - r / 1500, 0.35, 1.0).astype(np.float32),
+        falloff=np.clip(1.25 - r_eu / 1500, 0.35, 1.0).astype(np.float32),
         glow_base=np.exp(-np.maximum(r - scene.inner_r, 0) / 420).astype(np.float32),
         vignette=vig.astype(np.float32)[..., None],
         core_sparkle=(np.random.default_rng(scene.seed).random((h, w)) > 0.9975) & (r < scene.inner_r - 8),
@@ -308,7 +311,7 @@ def _draw_dust(buf: np.ndarray, st: FrameState, beat: float) -> None:
     d, g, sc = _G["dust"], _G, _G["scene"]
     r_border = sc.inner_r + (st.removed - st.s_disp) * sc.spacing
     ang = d["ang"] + d["spd"] * st.t
-    rad = (r_border + 3 + d["off"] * (0.6 + 0.4 * st.open)) * g.get("zoom", 1.0)
+    rad = (r_border + 3 + d["off"] * (0.6 + 0.4 * st.open)) * g.get("zoom", 1.0)         * wall_scale(ang, sc.sides, sc.shape_phase)
     x = (g["cx"] + np.cos(ang) * rad).astype(np.int32)
     y = (g["cy"] + np.sin(ang) * rad).astype(np.int32)
     tw = (0.45 + 0.55 * np.sin(d["tw"] + st.t * 6.0) ** 2) * strength * (0.8 + 0.4 * beat)

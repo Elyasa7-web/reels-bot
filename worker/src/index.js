@@ -4,7 +4,7 @@
 //  - /            mobile panel (watch / download / save videos, music upload, queue, run now)
 //  - /api/*       panel API (cookie session, PANEL_PASSWORD)
 //  - /api/bot/*   GitHub Actions API (GitHub OIDC token — no shared secret)
-//  - /api/cron/run cron-job.org trigger (08:00-08:20 window, once per day)
+//  - /api/cron/run cron-job.org trigger + Worker cron every 5 min (panel times, once per slot)
 import { PANEL_HTML } from "./panel.js";
 import { refreshInstagram, socialBotApi, socialPanelApi } from "./social.js";
 import { legalPages } from "./legal.js";
@@ -15,6 +15,11 @@ const STATE_KEYS = { queue: "state:queue.txt", cues: "state:cues.json", history:
 const enc = new TextEncoder();
 
 export default {
+  // Cloudflare's own cron (every 5 min, wrangler.toml) — exact start times like 11:50;
+  // cron-job.org stays as a backup. The KV slot key stops double runs.
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(cronRun(null, env).catch((e) => console.log("cron error", e)));
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     try {

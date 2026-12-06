@@ -17,6 +17,7 @@
   "output_dir": "output",
   "history_file": "output/history.json",
   "avoid_repeat_last": 10,
+  "ring_shapes": ["circle", "circle", "hexagon", "hexagon", "square", "pentagon", "octagon"],
   "hooks": [
     "wait until the end 👀",
     "did you catch the moment it breaks? ✨",

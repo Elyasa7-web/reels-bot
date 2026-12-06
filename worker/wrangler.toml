@@ -2,6 +2,10 @@ name = "reels-bot"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 
+# Üretim saatlerini dakikasında yakalamak için 5 dakikada bir kontrol (ücretsiz plan)
+[triggers]
+crons = ["*/5 * * * *"]
+
 # Müzik + kuyruk + başlangıç noktaları (ücretsiz, kart gerektirmez)
 [[kv_namespaces]]
 binding = "KV"

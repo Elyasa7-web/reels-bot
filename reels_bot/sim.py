@@ -37,6 +37,36 @@ class Scene:
     seed: int
     offsets: tuple            # per-ring gap angle (relative to the global rotation)
     gravity: tuple = (0.0, GRAVITY_DEFAULT)   # game mode: direction + strength (px/s²)
+    sides: int = 0            # ring shape: 0 = circle, 4 = square, 6 = hexagon ...
+    shape_phase: float = 0.0  # polygon orientation (rad)
+
+
+# ---------------------------------------------------------------- ring shapes
+# A polygon ring is the set of points whose "polygon norm" (distance to the
+# nearest face line, measured from the centre) equals its radius. With that norm
+# every ring formula (spacing, gap, core) works unchanged for any shape.
+def _local(theta, sides: int, phase: float):
+    seg = TWO_PI / sides
+    return np.mod(theta - phase, seg) - seg / 2
+
+
+def shape_norm(r, theta, sides: int, phase: float = 0.0):
+    """Euclidean radius -> polygon norm (identity for a circle). numpy or float."""
+    if not sides:
+        return r
+    return r * np.cos(_local(theta, sides, phase))
+
+
+def wall_scale(theta, sides: int, phase: float = 0.0):
+    """Euclidean distance to the wall at angle theta, per unit of polygon norm."""
+    if not sides:
+        return 1.0 if np.isscalar(theta) else np.ones_like(theta)
+    return 1.0 / np.cos(_local(theta, sides, phase))
+
+
+def face_normals(sides: int, phase: float) -> list:
+    seg = TWO_PI / sides
+    return [(math.cos(phase + seg * (i + 0.5)), math.sin(phase + seg * (i + 0.5))) for i in range(sides)]
 
 
 @dataclass(frozen=True)
@@ -133,9 +163,12 @@ class Ball:
     energy conservation (speed is re-derived from the energy after each bounce so
     numerical drift never makes the ball die out or speed up)."""
 
-    def __init__(self, wall: float, speed: float, rnd: random.Random, g: tuple = (0.0, GRAVITY)):
+    def __init__(self, wall: float, speed: float, rnd: random.Random, g: tuple = (0.0, GRAVITY),
+                 sides: int = 0, phase: float = 0.0):
         self.wall = wall
         self.g = g
+        self.sides, self.phase = sides, phase
+        self.normals = face_normals(sides, phase) if sides else []
         a = rnd.uniform(0, TWO_PI)
         self.p = [math.cos(a) * wall * 0.3, math.sin(a) * wall * 0.3]
         d = rnd.uniform(0, TWO_PI)
@@ -155,22 +188,46 @@ class Ball:
             self.v[1] += self.g[1] * h
             self.p[0] += self.v[0] * h
             self.p[1] += self.v[1] * h
-            d = math.hypot(*self.p)
-            if d >= self.wall:
-                nx, ny = self.p[0] / d, self.p[1] / d
-                dot = self.v[0] * nx + self.v[1] * ny
-                if dot > 0:
-                    self.v[0] -= 2 * dot * nx
-                    self.v[1] -= 2 * dot * ny
-                self.p = [nx * self.wall, ny * self.wall]
+            if self._collide():
                 s = self._speed_at() / max(math.hypot(*self.v), 1e-6)
                 self.v = [self.v[0] * s, self.v[1] * s]
-                hits.append(((i + 1) * h, math.atan2(ny, nx)))
+                hits.append(((i + 1) * h, math.atan2(self.p[1], self.p[0])))
         return hits
+
+    def _deepest_face(self) -> tuple | None:
+        """Unit normal of the wall the ball is pushing through (None = no contact)."""
+        if not self.normals:
+            d = math.hypot(*self.p)
+            return (self.p[0] / d, self.p[1] / d) if d >= self.wall else None
+        best = max(self.normals, key=lambda n: self.p[0] * n[0] + self.p[1] * n[1])
+        return best if self.p[0] * best[0] + self.p[1] * best[1] >= self.wall else None
+
+    def _collide(self) -> bool:
+        """Reflect off every wall the ball crossed (2 in a polygon corner)."""
+        hit = False
+        for _ in range(2):
+            n = self._deepest_face()
+            if n is None:
+                break
+            hit = True
+            nx, ny = n
+            dot = self.v[0] * nx + self.v[1] * ny
+            if dot > 0:
+                self.v[0] -= 2 * dot * nx
+                self.v[1] -= 2 * dot * ny
+            depth = self.p[0] * nx + self.p[1] * ny - self.wall
+            self.p = [self.p[0] - depth * nx, self.p[1] - depth * ny]
+        return hit
+
+    def wall_point(self, angle: float, radius: float | None = None) -> list:
+        """Point on the wall (or on a ring of polygon norm `radius`) at `angle`."""
+        d = (self.wall if radius is None else radius) * wall_scale(angle, self.sides, self.phase)
+        return [math.cos(angle) * d, math.sin(angle) * d]
 
     def clone(self) -> "Ball":
         b = Ball.__new__(Ball)
         b.wall, b.energy, b.p, b.v, b.g = self.wall, self.energy, self.p[:], self.v[:], self.g
+        b.sides, b.phase, b.normals = self.sides, self.phase, self.normals
         return b
 
     def predict_hits(self, horizon: float, dt: float) -> list:
@@ -183,7 +240,7 @@ class Ball:
 
     def bounce_inward(self, angle: float, spin: float) -> None:
         """Bounce off the closed ring at the end of the tunnel (energy kept)."""
-        self.p = [math.cos(angle) * self.wall, math.sin(angle) * self.wall]
+        self.p = self.wall_point(angle)
         v = self._speed_at()
         vt = max(-0.35 * v, min(0.35 * v, spin * self.wall))
         vr = math.sqrt(max(v * v - vt * vt, 1.0))
@@ -192,7 +249,7 @@ class Ball:
 
     def launch_inward(self, angle: float, rnd: random.Random) -> None:
         """Back from the tunnel: start at the wall, heading inward (energy kept)."""
-        self.p = [math.cos(angle) * self.wall, math.sin(angle) * self.wall]
+        self.p = self.wall_point(angle)
         d = angle + math.pi + rnd.uniform(-0.6, 0.6)
         v = self._speed_at()
         self.v = [math.cos(d) * v, math.sin(d) * v]
@@ -213,7 +270,7 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
     wall = scene.inner_r - scene.ball_r
     n_play = int(play_s * fps)
     n_total = n_play + int(outro_s * fps)
-    ball = Ball(wall, scene.ball_speed, rnd, scene.gravity)
+    ball = Ball(wall, scene.ball_speed, rnd, scene.gravity, scene.sides, scene.shape_phase)
     rot, omega = rnd.uniform(0, TWO_PI), 0.0
     cruise_phase = rnd.uniform(0, TWO_PI)
     hits_ahead = ball.predict_hits(2.5, dt)
@@ -293,10 +350,10 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
             # the closed ring at the end of the tunnel sweeps in and pushes the ball back
             blocker_r = scene.inner_r + (esc_target - removed_f) * scene.spacing - scene.ball_r - 1.0
             wob = max(wall, min(wall + max(0.0, out_r), blocker_r))
-            ball.p = [math.cos(esc_ang) * wob, math.sin(esc_ang) * wob]
+            ball.p = ball.wall_point(esc_ang, wob)
             g = esc_ang
             for _ in range(min(4, 2 * (k - removed_prev))):
-                _spawn(particles, rnd, g, wob, 1)
+                _spawn(particles, rnd, g, math.hypot(*ball.p), 1)
             if k > removed_prev:
                 flash = max(flash, 0.55)
             if removed_f >= esc_target:

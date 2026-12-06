@@ -7,6 +7,7 @@ Usage:
 """
 import argparse
 import json
+import math
 import logging
 import os
 import random
@@ -76,13 +77,16 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
         windows = _scale_windows(windows, wanted)
     offsets = build_offsets(windows, rnd)
     mode, mode_gravity, ball_r = _game_mode(cfg)
-    log.info("game mode: %s, ball %dpx", mode, ball_r)
+    shape = opts.shape or stats.weighted_choice(list(cfg.get("ring_shapes", RING_SHAPES)), "shape")
+    sides = RING_SHAPES.get(shape, 0)
+    log.info("game mode: %s, ball %dpx, rings: %s", mode, ball_r, shape)
     scene = Scene(
         rings=sum(w.rings for w in windows),
         inner_r=cfg["inner_radius_px"], spacing=random.uniform(9.0, 12.0),
         ball_r=ball_r, ball_speed=cfg["ball_speed_px_s"],
         hw=random.uniform(0.27, 0.38), seed=rnd.randrange(1 << 30),
         offsets=tuple(offsets.tolist()), gravity=mode_gravity,
+        sides=sides, shape_phase=(math.pi / 2 - math.pi / sides) if sides else 0.0,   # flat floor
     )
     log.info("escape windows: %s", ", ".join(f"{w.start / fps:.1f}-{w.end / fps:.1f}s:{w.rings}" for w in windows))
     theme = opts.theme or pick.theme or stats.weighted_choice(list(render.THEMES), "theme")
@@ -137,7 +141,7 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     _append_history(history, {"time": stamp, "track": track.name, "video": video.name,
                               "theme": theme, "rings": scene.rings, "speed": speed,
                               "song_start_s": round(start * speed, 2), "hook": fx.get("hook"),
-                              "mode": mode, "trail": fx.get("trail"), "theme2": fx.get("theme2"),
+                              "mode": mode, "shape": shape, "trail": fx.get("trail"), "theme2": fx.get("theme2"),
                               "episode": episode, "seconds": round(seconds, 1)})
     return video
 
@@ -149,6 +153,8 @@ def _scale_windows(windows: list, total: int) -> list:
     last = scaled[-1]
     return scaled[:-1] + [Window(last.start, last.end, max(5, last.rings + fix))]
 
+
+RING_SHAPES = {"circle": 0, "square": 4, "pentagon": 5, "hexagon": 6, "octagon": 8}   # name: sides
 
 GAME_MODES = {                      # name: (gravity x, gravity y)  px/s²
     "classic": (0.0, 1500.0),
@@ -263,6 +269,7 @@ def main() -> None:
     ap.add_argument("--seconds", type=float, help="override duration")
     ap.add_argument("--rings", type=int, help="override ring count")
     ap.add_argument("--theme", choices=list(render.THEMES))
+    ap.add_argument("--shape", choices=list(RING_SHAPES), help="halka şekli (yoksa rastgele)")
     ap.add_argument("--song", help="şarkı adı (parçası yeter) veya dosya yolu")
     ap.add_argument("--start", help="şarkının başlangıç noktası, ör. 1:05 veya 65")
     ap.add_argument("--speed", type=float, help="1.0 = normal, 1.18 = sped up")
