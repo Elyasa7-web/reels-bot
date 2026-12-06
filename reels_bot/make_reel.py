@@ -293,8 +293,10 @@ def _pick_story(history: Path, shape: str, mode: str, speed: float, variant: str
 
 
 def _next_episode(history: Path) -> int:
+    """Series number = how many daily videos the channel already has + 1, so the
+    count matches the real channel (videos made before numbering existed count too)."""
     items = json.loads(history.read_text("utf-8")) if history.exists() else []
-    return 1 + max([int(h.get("episode") or 0) for h in items] + [0])
+    return 1 + max([int(h.get("episode") or 0) for h in items] + [len(items)])
 
 
 def _append_history(path: Path, entry: dict) -> None:
