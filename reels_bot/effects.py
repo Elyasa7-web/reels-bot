@@ -3,7 +3,6 @@
   impact_punch   - RGB split (chromatic aberration) + white flash on every breakout
   speed_lines    - anime-style radial streaks while the ball is escaping
   progress_bar   - thin bar at the top: how close the ball is to freedom
-  finale_text    - "LAST 100!" countdown in the finale, "ESCAPED!" at the end
   dither         - fine grain so glows/vignette survive platform re-encoding
                    without colour banding
 
@@ -21,7 +20,6 @@ SPLIT_PX = 14                 # max colour-channel offset
 FLASH = 0.32                  # max white flash on breakout
 SPEED_LINES = 46
 GRAIN = 1.6 / 255             # ±1.6 levels of noise (invisible, kills banding)
-COUNTDOWN_FRAC = 0.25         # finale caption shows for the last 25% of all rings
 
 
 def punch_amount(shock_age: float) -> float:
@@ -62,7 +60,7 @@ def speed_lines(w: int, h: int, r0: float, strength: float, seed: int) -> np.nda
 
 
 BAR_SS = 3                    # supersampling: drawn 3x larger, scaled down = smooth edges
-BAR_W, BAR_H, BAR_Y = 0.62, 16, 150
+BAR_W, BAR_H, BAR_Y = 0.62, 10, 150      # thin: the counter is the star
 BAR_PAD = 26                  # room around the bar for the glow
 
 
@@ -116,16 +114,6 @@ def progress_bar(img: Image.Image, frac: float, ca: tuple, cb: tuple | None = No
         glow.putalpha(glow_a.point(lambda v: int(v * 0.85)))
         img.paste(glow, ((w - bw) // 2 - pad, BAR_Y - pad), glow)
     img.paste(layer, ((w - bw) // 2 - pad, BAR_Y - pad), layer)
-
-
-def finale_label(left: int, total: int, in_finale: bool, outro: float) -> tuple[str, float] | None:
-    """Text + 0..1 pop for the big caption, or None."""
-    if 0 <= outro < 0.6:
-        return "ESCAPED!", min(1.0, outro / 0.08)
-    frac = left / max(1, total)
-    if in_finale and 0 < frac <= COUNTDOWN_FRAC:
-        return ("LAST ONES!" if frac <= 0.06 else "ALMOST FREE..."), 1.0
-    return None
 
 
 def draw_label(img: Image.Image, text: str, pop: float, font, y: float) -> None:

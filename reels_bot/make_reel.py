@@ -13,6 +13,7 @@ import os
 import random
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 from multiprocessing import Pool
@@ -33,6 +34,7 @@ from sim import Scene, Window, build_offsets, plan_windows, simulate
 # Top quality: crf 16 capped at 20 Mbps (Instagram's Reels limit is 25 Mbps / 300 MB,
 # TikTok 4 GB, YouTube far more) - a 60 s reel is ~110-150 MB, within every limit.
 MAX_BITRATE, BUFSIZE = "20M", "40M"
+MAX_AHEAD_PER_WORKER = 6      # rendered-but-not-encoded frames per worker (6 MB each)
 
 ROOT = Path(__file__).resolve().parent
 log = logging.getLogger("reels_bot")
@@ -71,11 +73,15 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     feats = audio.analyse(seg, fps, n_frames)
 
     rnd = random.Random(random.randrange(1 << 30))
+    beat_frames = np.round(np.asarray(feats.get("beats", []), float) * fps).astype(int)
+    log.info("beats: %d (%.0f BPM)", len(beat_frames),
+             60 * fps / float(np.median(np.diff(beat_frames))) if len(beat_frames) > 2 else 0)
     windows = plan_windows(feats["env"], fps, play_s, rnd,
-                           (cfg["break_rate_min"], cfg["break_rate_max"]))
-    wanted = opts.rings or pick.rings
-    if wanted:  # user asked for an exact ring count → scale every escape window
-        windows = _scale_windows(windows, wanted)
+                           (cfg["break_rate_min"], cfg["break_rate_max"]), beat_frames)
+    # an exact count from the user, else a round start number (1000, 1500, 2000 …) — reads
+    # better on the cover and in the counter than 1554
+    wanted = opts.rings or pick.rings or _round_rings(sum(w.rings for w in windows))
+    windows = _scale_windows(windows, wanted)
     offsets = build_offsets(windows, rnd)
     mode, mode_gravity, ball_r = _game_mode(cfg)
     shape = opts.shape or stats.weighted_choice(list(cfg.get("ring_shapes", RING_SHAPES)), "shape")
@@ -170,6 +176,14 @@ def _cover_frame(states: list, fin, fps: int) -> int:
     return fin.start + (fin.end - fin.start) // 3
 
 
+ROUND_RINGS = (1000, 1500, 2000, 2500, 3000)
+
+
+def _round_rings(natural: int) -> int:
+    """The round start number closest to what the music's escape windows would break."""
+    return min(ROUND_RINGS, key=lambda r: abs(r - natural))
+
+
 def _scale_windows(windows: list, total: int) -> list:
     have = sum(w.rings for w in windows)
     scaled = [Window(w.start, w.end, max(5, round(w.rings * total / have))) for w in windows]
@@ -247,13 +261,35 @@ def _encode(cfg: dict, scene: Scene, theme: str, feats: dict, fx: dict, states: 
            "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-shortest", "-movflags", "+faststart", str(video)]
     cpus = os.cpu_count() or 2
     # small machines (CI runners) use every core; big desktops keep 2 free and cap RAM use
-    workers = cfg["workers"] or max(1, min(8, cpus - 2 if cpus > 8 else cpus))
+    workers = (int(os.environ.get("REELS_WORKERS", 0)) or cfg["workers"]
+               or max(1, min(8, cpus - 2 if cpus > 8 else cpus)))
     ff = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    try:
+        _render_into(ff, cfg, scene, theme, feats, fx, states, thumb, thumb_idx, workers)
+    except BaseException:
+        ff.kill()                     # free the .wav so the caller can clean up; real error stays visible
+        ff.wait()
+        raise
+
+
+def _render_into(ff: subprocess.Popen, cfg: dict, scene: Scene, theme: str, feats: dict, fx: dict,
+                 states: list, thumb: Path, thumb_idx: int, workers: int) -> None:
+    w, h, fps = cfg["width"], cfg["height"], cfg["fps"]
     t0 = time.time()
     thumb_idx = min(max(0, thumb_idx), len(states) - 1)
+    # backpressure: imap would render ahead without limit while ffmpeg is the slower side,
+    # piling up 6 MB frames until RAM runs out on long videos — cap the frames in flight
+    in_flight = threading.BoundedSemaphore(workers * MAX_AHEAD_PER_WORKER)
+
+    def jobs():
+        for job in enumerate(states):
+            in_flight.acquire()
+            yield job
+
     with Pool(workers, initializer=render.init_worker,
               initargs=(w, h, scene, theme, feats, fx)) as pool:
-        for i, frame in enumerate(pool.imap(render.render_frame, enumerate(states), chunksize=4)):
+        for i, frame in enumerate(pool.imap(render.render_frame, jobs(), chunksize=2)):
+            in_flight.release()
             try:
                 ff.stdin.write(frame)
             except BrokenPipeError as exc:
@@ -265,7 +301,7 @@ def _encode(cfg: dict, scene: Scene, theme: str, feats: dict, fx: dict, states: 
     ff.stdin.close()
     if ff.wait() != 0:
         raise RuntimeError("ffmpeg encode failed")
-    log.info("done %s in %.0fs", video.name, time.time() - t0)
+    log.info("done in %.0fs", time.time() - t0)
 
 
 def _write_caption(cfg: dict, base: Path, track: Path, speed: float, rings: int,
@@ -274,11 +310,9 @@ def _write_caption(cfg: dict, base: Path, track: Path, speed: float, rings: int,
     """Plain caption (.txt, phone panel) + per-platform titles/captions (.social.json)."""
     hook = random.choice(cfg["hooks"])
     genre = broll_auto.genre_tags(track.stem)
-    song = track.stem + (" (Sped Up)" if speed != 1.0 else "")
-    tags = " ".join(dict.fromkeys(genre + cfg["hashtags"].split()))
-    day = f"Part {episode} · " if episode else ""
-    base.with_suffix(".txt").write_text(f"{day}{hook}\n\n🎵 {song}\n{rings} rings\n\n{tags}\n", "utf-8")
     meta = social_meta.build(hook, track.stem, speed, rings, genre, random.Random(), episode, shape, story, balls)
+    # the panel's caption (manual TikTok uploads) = the same short caption the bot posts
+    base.with_suffix(".txt").write_text(meta["tiktok"]["caption"] + "\n", "utf-8")
     if cover_ms is not None:
         meta["cover_ms"] = cover_ms
     social_meta.write(base.with_suffix(".social.json"), meta)

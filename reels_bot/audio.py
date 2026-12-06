@@ -94,13 +94,97 @@ def chorus_drop(samples: np.ndarray) -> float:
 
 def best_segment(samples: np.ndarray, seconds: float) -> float:
     """Start (s) of the clip: a short build-up, then the viral part (chorus / drop)
-    hits about a quarter in, so the listener hears the music explode."""
+    kicks in within the first seconds — people swipe away before a 10 s intro ends."""
     total = len(samples) / SR
     if total <= seconds + 1:
         return 0.0
     drop = chorus_drop(samples)
-    lead = float(np.clip(seconds * 0.22, 5.0, 10.0))
+    lead = float(np.clip(seconds * 0.12, 3.0, 7.0))
     return float(np.clip(drop - lead, 0.0, total - seconds))
+
+
+BEAT_HOP = 256                 # onset envelope resolution: 256 / 22050 ≈ 11.6 ms
+BPM_RANGE = (70.0, 180.0)
+BPM_PRIOR = 120.0              # pop music centre; halves/doubles are weighed against it
+ONSET_LAG = 700                # samples: flux peaks ~0.7 FFT windows before the hit is centred
+BEAT_TIGHTNESS = 100.0         # how strongly the tracker keeps an even beat spacing
+
+
+def onset_envelope(samples: np.ndarray) -> np.ndarray:
+    """Spectral flux (log magnitude rises), one value per BEAT_HOP samples."""
+    n_fft = 1024
+    n = max(0, (len(samples) - n_fft) // BEAT_HOP)
+    if n < 4:
+        return np.zeros(max(n, 0), np.float32)
+    idx = np.arange(n_fft)[None, :] + BEAT_HOP * np.arange(n)[:, None]
+    frames = samples[idx] * np.hanning(n_fft).astype(np.float32)
+    mag = np.log1p(10 * np.abs(np.fft.rfft(frames, axis=1)))
+    flux = np.clip(np.diff(mag, axis=0, prepend=mag[:1]), 0, None).sum(axis=1)
+    k = int(SR / BEAT_HOP)                                   # remove the slow (1 s) trend
+    flux = flux - np.convolve(flux, np.ones(k) / k, "same")
+    flux = np.clip(flux, 0, None)
+    return (flux / max(float(flux.std()), 1e-9)).astype(np.float32)
+
+
+def _tempo_period(env: np.ndarray, rate: float) -> float:
+    """Beat period in envelope frames: autocorrelation peak weighted around 120 BPM."""
+    ac = np.correlate(env, env, "full")[len(env) - 1:]
+    lo, hi = int(rate * 60 / BPM_RANGE[1]), int(rate * 60 / BPM_RANGE[0]) + 1
+    lags = np.arange(lo, min(hi, len(ac) - 1))
+    if len(lags) == 0:
+        return rate * 60 / BPM_PRIOR
+    bpm = 60 * rate / lags
+    weight = np.exp(-0.5 * (np.log2(bpm / BPM_PRIOR) / 0.9) ** 2)
+    best = int(lags[np.argmax(ac[lags] * weight)])
+    if 1 <= best < len(ac) - 1:                              # parabolic refinement
+        a, b, c = ac[best - 1], ac[best], ac[best + 1]
+        den = a - 2 * b + c
+        return best + (0.5 * (a - c) / den if den else 0.0)
+    return float(best)
+
+
+def beat_times(samples: np.ndarray) -> np.ndarray:
+    """Beat times (s) of a clip: tempo from autocorrelation, then the dynamic-programming
+    beat tracker (Ellis 2007) picks the strongest evenly spaced onsets."""
+    env = onset_envelope(samples)
+    rate = SR / BEAT_HOP
+    if len(env) < rate * 2 or env.max() <= 0:
+        return np.zeros(0)
+    period = _tempo_period(env, rate)
+    n = len(env)
+    score = env.astype(np.float64).copy()
+    back = np.full(n, -1)
+    lo, hi = int(round(period / 2)), int(round(period * 2))
+    for t in range(lo, n):
+        prev = np.arange(max(0, t - hi), t - lo + 1)
+        gap = np.log((t - prev) / period)
+        cand = score[prev] - BEAT_TIGHTNESS * gap * gap
+        j = int(np.argmax(cand))
+        if cand[j] > 0:
+            score[t] += cand[j]
+            back[t] = prev[j]
+    # end on the best-scoring beat in the last period, then walk back
+    t = n - int(period) + int(np.argmax(score[n - int(period):]))
+    beats = []
+    while t >= 0:
+        beats.append(t)
+        t = back[t]
+    # a click enters the FFT window before it reaches the window centre: shift back
+    return (np.array(beats[::-1], np.float64) * BEAT_HOP + ONSET_LAG) / SR
+
+
+def beat_pulse(beats: np.ndarray, fps: int, n_frames: int, decay: float = 0.82) -> np.ndarray:
+    """0..1 per video frame: 1 on every beat, fading out until the next one."""
+    hit = np.zeros(n_frames, np.float32)
+    for b in beats:
+        i = int(round(b * fps))
+        if 0 <= i < n_frames:
+            hit[i] = 1.0
+    out, level = np.zeros(n_frames, np.float32), 0.0
+    for i in range(n_frames):
+        level = max(level * decay, hit[i])
+        out[i] = level
+    return out
 
 
 def analyse(samples: np.ndarray, fps: int, n_frames: int) -> dict:
@@ -129,10 +213,13 @@ def analyse(samples: np.ndarray, fps: int, n_frames: int) -> dict:
     for i, o in enumerate(onset):
         level = max(level * 0.82, 1.0 if o > thr else 0.0)
         beat[i] = level
+    beats = beat_times(samples)
+    if len(beats) >= 4:                       # visuals pulse on the real beat grid
+        beat = beat_pulse(beats, fps, n_frames)
     spec = np.log1p(spec)
     # per-band normalisation so treble bars move as much as bass bars
     spec /= np.maximum(np.percentile(spec, 97, axis=0), 1e-6)
-    return {"env": np.nan_to_num(env), "beat": beat,
+    return {"env": np.nan_to_num(env), "beat": beat, "beats": beats,
             "spectrum": np.clip(np.nan_to_num(spec), 0, 1)}
 
 

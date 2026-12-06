@@ -92,7 +92,8 @@ def render_frame(args: tuple[int, FrameState]) -> bytes:
     env, beat = float(au["env"][j]), float(au["beat"][j])
     if st.outro >= 0:
         buf = _draw_outro(j, st)
-        text = None
+        # the counter stays on "0" through the burst, then the loop dissolves into "2000"
+        text = "0" if st.outro < _G["fx"].get("loop_from", 2.0) else None
     else:
         fin = _G["fx"].get("finale_start", 10 ** 9)
         push = 0.07 * _smooth((idx - fin) / (_G["fx"].get("fps", 60) * 6.0))  # slow finale push-in
@@ -114,9 +115,12 @@ def render_frame(args: tuple[int, FrameState]) -> bytes:
     _draw_overlays(img, st, idx)
     if text:
         pop = max(0.0, 1 - st.shock_age / 0.35) + 0.07 * beat        # counter "pops" on breakouts
+        if st.outro >= 0:
+            pop = 1.6 * max(0.0, 1 - st.outro / 0.25)                 # "0" slams in with the burst
         ImageDraw.Draw(img).text((_G["cx"], _G["cy"]), text, font=_font(120 * (1 + 0.22 * pop)),
                                  fill=(255, 255, 255), anchor="mm", stroke_width=2, stroke_fill=(0, 0, 0))
-        _draw_hook(img, st.t)
+        if st.outro < 0:
+            _draw_hook(img, st.t)
     # seamless loop: the last moments dissolve into the very first frame
     loop = _G["fx"].get("loop_from", 2.0)
     if st.outro >= loop:
@@ -135,7 +139,8 @@ def _add_speed_lines(buf: np.ndarray, st: FrameState, idx: int) -> None:
 
 
 def _draw_overlays(img: Image.Image, st: FrameState, idx: int) -> None:
-    """Progress bar while playing, finale countdown caption and 'ESCAPED!' at the end."""
+    """Thin progress bar and the series badge — no other text: a clean screen keeps the
+    eye on the counter (mid-video captions like "ALMOST FREE…" were dropped)."""
     sc, fx = _G["scene"], _G["fx"]
     if st.outro < 0:
         pal = _palette(idx)
@@ -145,12 +150,6 @@ def _draw_overlays(img: Image.Image, st: FrameState, idx: int) -> None:
     if fx.get("episode") and st.outro < 0:               # series badge: "PART 12"
         ImageDraw.Draw(img).text((_G["cx"], _G["h"] * 0.86), f"PART {fx['episode']}", font=_font(48),
                                  fill=(225, 225, 235), anchor="mm", stroke_width=3, stroke_fill=(0, 0, 0))
-    in_finale = idx >= fx.get("finale_start", 10 ** 9)
-    label = effects.finale_label(sc.rings - st.removed, sc.rings, in_finale, st.outro)
-    if label:
-        text, pop = label
-        size = 96 * (0.75 + 0.25 * pop) * (1 + 0.04 * math.sin(st.t * 9))
-        effects.draw_label(img, text, pop, _font(size), _G["h"] * 0.2)
 
 
 def _smooth(x: float) -> float:
@@ -184,7 +183,7 @@ def render_frame_noloop(st0: FrameState) -> bytes:
         _G["fx"]["loop_from"] = keep
 
 
-HOOK_SECONDS = 2.8
+HOOK_SECONDS = 1.8              # opening question only, then the screen is clean
 
 
 def _draw_hook(img: Image.Image, t: float) -> None:
@@ -442,7 +441,44 @@ def _draw_outro(j: int, st: FrameState) -> np.ndarray:
            for a in np.linspace(0, 2 * math.pi, 160)]
     w = int(230 * fade)
     d.line(wob + [wob[0]], fill=(w, w, w), width=4)
-    return np.asarray(img, np.float32) / 255
+    _draw_burst(d, st.outro, sc.seed)
+    out = np.asarray(img, np.float32) / 255
+    flash = max(0.0, 1 - st.outro / BURST_FLASH)               # white hit the moment it reaches 0
+    return out + np.float32(0.85 * flash * flash) if flash > 0 else out
+
+
+BURST_SPARKS = 360
+BURST_FLASH = 0.09            # outro fraction (~0.27 s) of the white flash
+BURST_LIFE = 0.75             # outro fraction until the sparks have faded
+
+
+def _draw_burst(d: ImageDraw.ImageDraw, outro: float, seed: int) -> None:
+    """Counter hits 0 → the core explodes: an expanding shockwave ring and sparks
+    flying out in the finale colours (they slow down like real debris)."""
+    if outro >= BURST_LIFE:
+        return
+    g, sc = _G, _G["scene"]
+    cx, cy, r0 = g["cx"], g["cy"], sc.inner_r
+    life = outro / BURST_LIFE
+    fade = (1 - life) ** 1.5
+    # shockwave
+    rad = r0 + 1100 * (1 - (1 - min(1.0, outro / 0.35)) ** 3)
+    width = max(2, int(26 * (1 - min(1.0, outro / 0.35))))
+    v = int(255 * max(0.0, 1 - outro / 0.35))
+    if v > 4:
+        d.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(v, v, v), width=width)
+    # sparks (same random set every frame → smooth motion)
+    rng = np.random.default_rng(seed + 99)
+    ang = rng.uniform(0, 2 * math.pi, BURST_SPARKS)
+    spd = rng.gamma(2.0, 330.0, BURST_SPARKS)
+    size = rng.choice([2, 2, 3, 4, 5], BURST_SPARKS)
+    col = rng.integers(0, 3, BURST_SPARKS)
+    travel = (1 - math.exp(-outro * 3 / 0.35)) * 1.2               # eases out: fast, then drifting
+    cols = [tuple(int(255 * min(1.0, float(c) * fade + 0.25 * fade)) for c in cc) for cc in g["cols2"]]
+    for a, sp, sz, ci in zip(ang, spd, size, col):
+        r = r0 + sp * travel
+        x, y = cx + math.cos(a) * r, cy + math.sin(a) * r
+        d.ellipse((x - sz, y - sz, x + sz, y + sz), fill=cols[ci])
 
 
 def save_thumbnail(frame_bytes: bytes, w: int, h: int, path: Path) -> None:

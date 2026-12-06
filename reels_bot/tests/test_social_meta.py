@@ -10,9 +10,9 @@ def _meta(stem="Artist - Song", hook="wait until the end 👀", genre=None):
     return social_meta.build(hook, stem, 1.25, 42, genre or ["#pop", "#edm"], random.Random(1))
 
 
-def test_instagram_caption_has_song_rings_and_at_most_5_hashtags():
+def test_instagram_caption_has_song_and_at_most_5_hashtags():
     cap = _meta()["instagram"]["caption"]
-    assert "Artist - Song (Sped Up)" in cap and "42 rings" in cap
+    assert "Artist - Song (Sped Up)" in cap
     assert len([w for w in cap.split() if w.startswith("#")]) <= 5
 
 
@@ -23,16 +23,15 @@ def test_youtube_title_ends_with_shorts_and_fits_limit_even_for_long_names():
     assert "42" in title and "Rings" in title and "Artist - Song" in title
 
 
-def test_long_story_goes_into_every_caption_within_limits():
+def test_long_story_goes_to_youtube_only_short_captions_elsewhere():
     import stories
     story = stories.get("bees_hexagon")
     m = social_meta.build("wait for it", "Artist - Song", 1.0, 500, ["#pop"], random.Random(3), 7,
                           "hexagon", story)
-    assert story["title"] in m["instagram"]["caption"] and len(m["instagram"]["caption"]) <= 2200
     assert story["title"] in m["youtube"]["description"]
-    assert story["title"] in m["tiktok"]["caption"] and len(m["tiktok"]["caption"]) <= 2200
+    assert story["title"] not in m["instagram"]["caption"] and story["title"] not in m["tiktok"]["caption"]
     assert "Hexagon" in m["youtube"]["title"] and "hexagon rings" in m["youtube"]["tags"]
-    assert m["instagram"]["caption"].startswith("Part 7 · wait for it")   # hook stays first
+    assert m["instagram"]["caption"].startswith("Part 7 · ")             # series number stays first
 
 
 def test_story_pick_fits_the_video_and_skips_recent_ones():

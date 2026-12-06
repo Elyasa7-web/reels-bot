@@ -109,6 +109,28 @@ def post_youtube(path: Path, title: str, description: str, tags: list[str] | Non
     return vid
 
 
+def comment_instagram(media_id: str | None, message: str) -> None:
+    """First comment under the Reel (the song question) — pin it in the app."""
+    if not media_id or not message:
+        return
+    res = _bot("POST", "social/ig-comment", {"media_id": str(media_id), "message": message})
+    print("instagram: first comment", "ok" if res.get("id") else res)
+
+
+def comment_youtube(video_id: str | None, message: str) -> None:
+    """First comment under the Short. Needs the youtube.force-ssl scope (reconnect once)."""
+    if not video_id or not message:
+        return
+    token = _bot("GET", "social/yt-token").get("access_token")
+    if not token:
+        return
+    body = {"snippet": {"videoId": video_id, "topLevelComment": {"snippet": {"textOriginal": message}}}}
+    code, _, raw = _http("POST", "https://www.googleapis.com/youtube/v3/commentThreads?part=snippet",
+                         json.dumps(body).encode(),
+                         {"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    print("youtube: first comment", "ok" if code == 200 else f"{code} {raw[:160]!r}")
+
+
 TT_API = "https://open.tiktokapis.com/v2"
 MB = 1024 * 1024
 TT_CHUNK = 10 * MB
@@ -189,17 +211,19 @@ def main() -> None:
         try:
             aid = _asset_id(base)
             if aid:
-                stats.record_post(mp4.name, "instagram", post_instagram(
-                    f"{os.environ['WORKER_URL'].rstrip('/')}/pub/v/{aid}.mp4", ig.get("caption", caption),
-                    meta.get("cover_ms")))
+                media_id = post_instagram(f"{os.environ['WORKER_URL'].rstrip('/')}/pub/v/{aid}.mp4",
+                                          ig.get("caption", caption), meta.get("cover_ms"))
+                stats.record_post(mp4.name, "instagram", media_id)
+                comment_instagram(media_id, meta.get("first_comment", ""))
             else:
                 print("instagram: release asset not found -> skipped")
         except Exception as exc:  # noqa: BLE001 — never fail the workflow
             print("instagram error:", exc)
         try:
-            stats.record_post(mp4.name, "youtube", post_youtube(
-                mp4, yt.get("title", f"{hook} #shorts"), yt.get("description", caption),
-                yt.get("tags"), yt.get("categoryId", "24")))
+            vid = post_youtube(mp4, yt.get("title", f"{hook} #shorts"), yt.get("description", caption),
+                               yt.get("tags"), yt.get("categoryId", "24"))
+            stats.record_post(mp4.name, "youtube", vid)
+            comment_youtube(vid, meta.get("first_comment", ""))
         except Exception as exc:  # noqa: BLE001
             print("youtube error:", exc)
         try:

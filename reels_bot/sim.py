@@ -109,17 +109,38 @@ def ang_diff(a: float, b: float) -> float:
 
 
 # --------------------------------------------------------------------------- planning
+def _beat_in(beats: np.ndarray, lo: int, hi: int, weight: np.ndarray | None = None) -> int | None:
+    """The beat frame in [lo, hi) — the one with the strongest `weight`, else the first."""
+    cand = beats[(beats >= lo) & (beats < hi)]
+    if len(cand) == 0:
+        return None
+    if weight is None:
+        return int(cand[0])
+    return int(cand[np.argmax(weight[np.clip(cand, 0, len(weight) - 1)])])
+
+
 def plan_windows(energy: np.ndarray, fps: int, play_s: float, rnd: random.Random,
-                 rate_range: tuple[float, float]) -> list[Window]:
-    """Pick escape windows on the music's strong moments + a long finale."""
+                 rate_range: tuple[float, float], beats: np.ndarray | None = None) -> list[Window]:
+    """Pick escape windows on the music's strong moments + a long finale.
+    With `beats` (frame numbers) every breakout starts AND ends on a beat, and the
+    finale starts on the strongest beat around its planned start (the drop)."""
     n = int(play_s * fps)
     k = max(1, fps // 3)
     e = np.convolve(np.pad(energy[:n], (0, max(0, n - len(energy)))), np.ones(k) / k, "same")
     onset = np.clip(np.diff(e, prepend=e[0]), 0, None)
     e_norm = (e - e.min()) / max(1e-6, float(np.ptp(e)))
+    grid = np.asarray(beats if beats is not None else [], int)
+    grid = grid[(grid > 0) & (grid < n)] if len(grid) >= 4 else np.zeros(0, int)
+    # loudness rise in the 0.1 s AFTER each frame: a beat counts even if the level climbs just after it
+    cs = np.concatenate([[0.0], np.cumsum(onset)])
+    idx = np.arange(len(onset))
+    punch = cs[np.minimum(idx + max(1, fps // 10), len(onset))] - cs[idx]
 
     finale_len = rnd.uniform(6.5, 10.0) if play_s > 25 else play_s * 0.35
     finale_start = int((play_s - finale_len) * fps)
+    if len(grid):
+        finale_start = _beat_in(grid, finale_start - int(1.5 * fps), finale_start + int(1.0 * fps),
+                                punch) or finale_start
     windows: list[Window] = []
     t = int(rnd.uniform(0.3, 0.7) * fps)          # action in the very first second
     while True:
@@ -128,9 +149,15 @@ def plan_windows(energy: np.ndarray, fps: int, play_s: float, rnd: random.Random
         if look.stop - look.start < fps // 2:
             break
         start = look.start + int(np.argmax(onset[look]))
+        if len(grid):
+            start = _beat_in(grid, look.start, look.stop, punch) or start
         loud = float(e_norm[start: start + fps].mean())
         length = int(fps * rnd.uniform(1.1, 2.2) * (0.8 + 0.9 * loud))
         end = min(start + length, finale_start - int(1.5 * fps))
+        if len(grid):                              # the ball bounces back on a beat too
+            ok = grid[(grid >= start + int(0.8 * fps)) & (grid <= finale_start - int(1.5 * fps))]
+            if len(ok):
+                end = int(ok[np.argmin(np.abs(ok - (start + length)))])
         if end - start < fps * 0.8:
             break
         rate = rnd.uniform(*rate_range)
@@ -164,6 +191,10 @@ SUBSTEPS = 8
 MAX_SPIN = 6.5            # rad/s, ring field rotation limit
 SPIN_ACCEL = 22.0         # rad/s², how fast the rotation can change
 SAFE_MARGIN = 0.6        # rad kept between the open gap and the next wall hit
+# beat lock: the ball's clock may run 20 % slower / 25 % faster so the wall hit that
+# opens the gap lands exactly on the beat (same path, invisible at this range)
+WARP_RANGE = (0.8, 1.25)
+WARP_LEAD_S = (0.12, 1.0)   # bend time when the beat is this far ahead
 
 
 class Ball:
@@ -201,6 +232,12 @@ class Ball:
                 self.v = [self.v[0] * s, self.v[1] * s]
                 hits.append(((i + 1) * h, math.atan2(self.p[1], self.p[0])))
         return hits
+
+    def scale_time(self, s: float) -> None:
+        """Run s times faster (s < 1: slower) on the SAME path: speed × s, gravity × s²."""
+        self.v = [self.v[0] * s, self.v[1] * s]
+        self.g = (self.g[0] * s * s, self.g[1] * s * s)
+        self.energy *= s * s
 
     def reset_energy(self) -> None:
         """After a ball-ball collision the speed changed: make it the new conserved energy."""
@@ -318,6 +355,7 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
     w_idx, escaping = 0, False
     esc_rate, esc_target, done_rings, esc_elapsed = 0.0, 0, 0, 0.0
     esc_ang = 0.0
+    warp, warp_aim = 1.0, None        # beat lock: current time scale and the aimed time (s)
     trail: list[tuple] = []
     particles: list[list] = []
     impacts: list[list] = []          # [angle, age] for wall light ripples
@@ -335,11 +373,14 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
 
     def start_escape(f: int, win: Window) -> None:
         nonlocal escaping, esc_target, esc_rate, flash, esc_elapsed, shock_age
-        nonlocal esc_ang
+        nonlocal esc_ang, warp, warp_aim
+        if warp != 1.0:                              # back to the real clock
+            ball.scale_time(1.0 / warp)
+            warp, warp_aim = 1.0, None
         escaping, esc_elapsed, shock_age, flash = True, 0.0, 0.0, 1.0
         esc_ang = math.atan2(ball.p[1], ball.p[0])
         esc_target = done_rings + win.rings
-        esc_rate = win.rings / max(int(0.6 * fps), win.end - f - 3) * fps
+        esc_rate = win.rings / max(int(0.6 * fps), win.end - f - 1) * fps   # last ring on the frame before win.end (a beat)
 
     for f in range(n_total):
         t = f * dt
@@ -351,11 +392,22 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
         if playing and not escaping:
             target = 0.6 * math.sin(0.3 * t + cruise_phase) + 0.25          # lazy cruise
             aim_i = None
-            if win:
+            if win and warp_aim is not None and hits_ahead:
+                aim_i = min(range(len(hits_ahead)), key=lambda i: abs(t + hits_ahead[i][0] - warp_aim))
+            elif win:
                 aim_i = next((i for i, (ht, _) in enumerate(hits_ahead)
                               if t + ht >= win.start * dt - 0.2), None)
                 if aim_i is not None and t + hits_ahead[aim_i][0] > win.start * dt + 1.5:
                     aim_i = None
+                due = win.start * dt - t
+                if hits_ahead and WARP_LEAD_S[0] < due <= WARP_LEAD_S[1]:
+                    best = min(range(len(hits_ahead)), key=lambda i: abs(hits_ahead[i][0] - due))
+                    s = hits_ahead[best][0] / due
+                    if WARP_RANGE[0] <= s <= WARP_RANGE[1]:
+                        ball.scale_time(s)
+                        warp, warp_aim = warp * s, win.start * dt
+                        hits_ahead = [(ht / s, ha) for ht, ha in hits_ahead]
+                        aim_i = best
             # the hits we must NOT let into the gap: every hit before the aimed one (max 2)
             guard = hits_ahead[: aim_i if aim_i is not None else 2][:2] + others_ahead
             if aim_i is not None:
@@ -382,6 +434,8 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
         if playing and escaping:
             removed_prev = int(removed_f)
             removed_f = min(esc_target, removed_f + esc_rate * dt)
+            if win and f >= win.end - 1:
+                removed_f = float(esc_target)        # no float leftovers: exactly done on the beat
             k = int(removed_f)
             # aim at the gap of the last ring of THIS tunnel (the next ring is the closed blocker)
             g = gap_at(min(k, esc_target - 1), rot)

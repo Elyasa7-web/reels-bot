@@ -11,12 +11,22 @@ def _meta(seed: int) -> dict:
     return social_meta.build("so satisfying", "Song", 1.0, 300, ["#pop"], random.Random(seed), 3)
 
 
-def test_every_platform_asks_for_the_next_song():
+def test_song_question_goes_to_first_comment_and_youtube():
     for seed in range(20):
         m = _meta(seed)
-        assert any(a in m["instagram"]["caption"] for a in social_meta.SONG_ASKS)
+        assert any(a in m["first_comment"] for a in social_meta.SONG_ASKS)
         assert any(a in m["youtube"]["description"] for a in social_meta.SONG_ASKS)
-        assert any(a in m["tiktok"]["caption"] for a in social_meta.TT_SONG_ASKS)
+        assert not any(a in m["instagram"]["caption"] for a in social_meta.SONG_ASKS)
+
+
+def test_instagram_and_tiktok_captions_are_short_mood_line_song_and_5_tags():
+    for seed in range(20):
+        cap = _meta(seed)["instagram"]["caption"]
+        lines = cap.splitlines()
+        assert lines[0].startswith("Part 3 · ") and lines[0][len("Part 3 · "):] in social_meta.MOOD_LINES
+        assert lines[1] == "Song"
+        assert lines[-1].split() == social_meta.SHORT_TAGS
+        assert len(cap) < 200 and _meta(seed)["tiktok"]["caption"] == cap
 
 
 def _state(open_: float, shock: float, outro: float = -1.0):

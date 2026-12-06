@@ -20,14 +20,6 @@ def test_impact_punch_splits_and_brightens():
     assert out.min() > 0                                         # flash lifts blacks
 
 
-def test_finale_label_sequence():
-    assert effects.finale_label(900, 1000, True, -1) is None
-    assert effects.finale_label(200, 1000, True, -1)[0] == "ALMOST FREE..."
-    assert effects.finale_label(30, 1000, True, -1)[0] == "LAST ONES!"
-    assert effects.finale_label(200, 1000, False, -1) is None
-    assert effects.finale_label(0, 1000, True, 0.2)[0] == "ESCAPED!"
-
-
 def test_dither_is_tiny():
     grain = effects.make_grain(8, 8, 1)
     assert np.abs(grain).max() <= effects.GRAIN + 1e-7

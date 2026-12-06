@@ -1,10 +1,11 @@
 """Platform-specific titles, captions and tags for each video.
 
 Each platform rewards different things, so one caption does not fit all:
-  Instagram Reels  - hook + song + call to action; Instagram shows at most 5 hashtags.
-  YouTube Shorts   - searchable title (<=100 chars, ends with #shorts), a fuller
-                     description, and hidden keyword tags (<=500 chars in total).
-  TikTok           - short punchy caption, 3-5 hashtags incl. #fyp.
+  Instagram Reels  - SHORT: one mood line + the song + 5 hashtags (what the big accounts
+                     in this niche post); the comment question goes into `first_comment`.
+  YouTube Shorts   - searchable title (<=100 chars, ends with #shorts), a long
+                     description with the story read, and hidden keyword tags.
+  TikTok           - the same short caption as Instagram.
 The result is written next to the video as <name>.social.json and read by
 publish_social.py. The plain <name>.txt caption stays for the phone panel.
 """
@@ -22,8 +23,31 @@ TT_CAPTION_MAX = 2200
 YT_DESC_MAX = 4800                # API limit is 5000 bytes
 YT_TAGS_MAX_CHARS = 480          # API limit is 500; keep a margin for separators
 
-BASE_IG = ["#satisfying", "#ballsimulation", "#reels", "#oddlysatisfying"]
-BASE_TT = ["#fyp", "#satisfying", "#ballsimulation", "#music"]
+SHORT_TAGS = ["#satisfying", "#oddlysatisfying", "#ballsimulation", "#fyp", "#viral"]
+# One short, relatable line on top of the post: it sets the song's mood instead of
+# explaining the video (the searchable words live in the hashtags and on YouTube).
+MOOD_LINES = [
+    "this one hits different at night 🌙",
+    "put your headphones on for this one 🎧",
+    "the drop at the end got me 😮‍💨",
+    "for the ones who still replay this song 🔁",
+    "this song never gets old ✨",
+    "watch it hit 0 on the beat 🔥",
+    "this is your sign to turn the volume up 🔊",
+    "tell me this isn't the most satisfying thing today 😮",
+    "that sync tho 🤯",
+    "a little calm for your feed 🌊",
+    "the breakout on the beat… 🫠",
+    "some songs just feel like a memory 💭",
+    "late night loop 🌙",
+    "this song lives in my head rent free 🎶",
+    "pov: you found the perfect song again 🎧",
+    "wait for the last second ⏳",
+    "it's the timing for me 🎯",
+    "this one is for the car rides 🚗",
+    "headphones on, world off 🎧",
+    "every ring on the beat 🥁",
+]
 BASE_YT_HASHTAGS = ["#shorts", "#satisfying", "#ballsimulation"]
 YT_KEYWORDS = [
     "ball simulation", "ring escape", "satisfying", "oddly satisfying", "bouncing ball",
@@ -35,13 +59,11 @@ SONG_ASKS = [
     "🎶 Drop the next song in the comments 👇",
     "🎶 Next song? You choose — comment below 👇",
 ]
-TT_SONG_ASKS = ["which song next? comment 👇", "drop the next song 👇", "you pick the next song 👇"]
 IG_CTAS = [
     f"Follow {ACCOUNT} for a new loop every day 🎧",
     "Send this to someone who needs it 🔁",
     "Save it for later 📌",
 ]
-TT_CTAS = ["follow for daily loops 🎧", "wait for it… 👀", "send it to a friend 🔁"]
 YT_CTAS = [
     "Subscribe for a new satisfying ring escape every day 🔔",
     "Send this to someone who needs it 🔁",
@@ -125,17 +147,15 @@ def build(hook: str, track_stem: str, speed: float, rings: int,
     song = _song_label(track_stem, speed)
     day = f"Part {episode} · " if episode else ""
     genre_words = [t.lstrip("#") for t in genre_tags]
-    ig_tags = _dedupe(genre_tags[:2] + BASE_IG)[:IG_MAX_TAGS]
-    tt_tags = _dedupe(BASE_TT[:1] + genre_tags[:1] + BASE_TT[1:])[:5]
+    short = f"{day}{rnd.choice(MOOD_LINES)}\n{song}\n\n{' '.join(SHORT_TAGS[:IG_MAX_TAGS])}"
     yt_hashtags = _dedupe(BASE_YT_HASHTAGS + genre_tags[:2])
     title = rnd.choice(YT_TITLES_TWO if balls > 1 else YT_TITLES).format(rings=rings, shape=_shape_word(shape))
     info = f"🎵 {song}\n🎯 {rings} {_shape_word(shape).lower()}rings"
     ask = rnd.choice(SONG_ASKS)
     return {
-        "instagram": {
-            "caption": _assemble([f"{day}{hook}", info, f"{ask}\n{rnd.choice(IG_CTAS)}", " ".join(ig_tags)],
-                                 IG_CAPTION_MAX, story, 2),
-        },
+        "instagram": {"caption": short[:IG_CAPTION_MAX]},
+        # posted by the bot right after publishing (pin it in the app) — keeps the caption clean
+        "first_comment": f"{ask}\n{rnd.choice(IG_CTAS)}",
         "youtube": {
             "title": _fit_title(f"{day}{title}", song),
             "description": _assemble([hook, info, f"{ask}\n{rnd.choice(YT_CTAS)}", " ".join(yt_hashtags)],
@@ -143,10 +163,7 @@ def build(hook: str, track_stem: str, speed: float, rings: int,
             "tags": _yt_tags(song, genre_words, shape),
             "categoryId": "24",                          # Entertainment
         },
-        "tiktok": {
-            "caption": _assemble([f"{day}{hook} 🎵 {song}", f"{rnd.choice(TT_SONG_ASKS)} {rnd.choice(TT_CTAS)}",
-                                  " ".join(tt_tags)], TT_CAPTION_MAX, story, 1),
-        },
+        "tiktok": {"caption": short[:TT_CAPTION_MAX]},
     }
 
 

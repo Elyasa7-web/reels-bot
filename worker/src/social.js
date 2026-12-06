@@ -9,8 +9,9 @@
 // GitHub Actions asks the Worker to publish after each daily video.
 
 const IG_GRAPH = "https://graph.facebook.com/v27.0";
-// upload + read-only (view counts of our own Shorts for the stats learning)
-const YT_SCOPE = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly";
+// upload + read-only (view counts of our own Shorts for the stats learning) + force-ssl
+// (posting the first comment; takes effect after the next "YouTube'u bağla")
+const YT_SCOPE = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.force-ssl";
 const TT_API = "https://open.tiktokapis.com/v2";
 const TT_SCOPE = "user.info.basic,video.publish";
 const DEFAULT_AUTOPOST = { instagram: true, youtube: true, tiktok: true };
@@ -293,6 +294,18 @@ export async function socialBotApi(action, request, env) {
     });
     const j = await r.json().catch(() => ({}));
     return json(r.ok ? { media_id: j.id } : { error: j.error?.message || r.status }, r.ok ? 200 : 502);
+  }
+  if (action === "social/ig-comment" && request.method === "POST") {
+    // first comment under the new Reel (the song question); the user pins it in the app
+    const ig = await env.KV.get("auth:ig", "json");
+    if (!cfg.instagram || !ig?.token) return json({ skipped: true });
+    const { media_id, message } = await request.json();
+    if (!/^\d{5,30}$/.test(String(media_id || "")) || !message) return json({ error: "media_id/message?" }, 400);
+    const r = await fetch(`${IG_GRAPH}/${media_id}/comments`, {
+      method: "POST", body: new URLSearchParams({ message: String(message).slice(0, 2200), access_token: ig.token }),
+    });
+    const j = await r.json().catch(() => ({}));
+    return json(r.ok ? { id: j.id } : { error: j.error?.message || r.status }, r.ok ? 200 : 502);
   }
   if (action === "social/ig-insights" && request.method === "GET") {
     // per-Reel numbers for the bot's "what works" learning (needs the insights permission)
