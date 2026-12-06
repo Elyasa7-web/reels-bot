@@ -80,7 +80,11 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     mode, mode_gravity, ball_r = _game_mode(cfg)
     shape = opts.shape or stats.weighted_choice(list(cfg.get("ring_shapes", RING_SHAPES)), "shape")
     sides = RING_SHAPES.get(shape, 0)
-    log.info("game mode: %s, ball %dpx, rings: %s", mode, ball_r, shape)
+    variant = opts.balls or stats.weighted_choice(list(cfg.get("ball_variants", BALL_VARIANTS)), "balls")
+    n_balls, grow_px = BALL_VARIANTS.get(variant, (1, 0.0))
+    if grow_px:
+        ball_r = GROW_START_R                      # starts small, grows with every bounce
+    log.info("game mode: %s, ball %dpx (%s), rings: %s", mode, ball_r, variant, shape)
     scene = Scene(
         rings=sum(w.rings for w in windows),
         inner_r=cfg["inner_radius_px"], spacing=random.uniform(9.0, 12.0),
@@ -88,6 +92,7 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
         hw=random.uniform(0.27, 0.38), seed=rnd.randrange(1 << 30),
         offsets=tuple(offsets.tolist()), gravity=mode_gravity,
         sides=sides, shape_phase=(math.pi / 2 - math.pi / sides) if sides else 0.0,   # flat floor
+        balls=n_balls, grow_px=grow_px,
     )
     log.info("escape windows: %s", ", ".join(f"{w.start / fps:.1f}-{w.end / fps:.1f}s:{w.rings}" for w in windows))
     theme = opts.theme or pick.theme or stats.weighted_choice(list(render.THEMES), "theme")
@@ -135,8 +140,8 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
 
     if pick.from_queue_line:
         selection.consume_queue_line(ROOT / "queue.txt", pick.from_queue_line)
-    story = _pick_story(history, shape, mode, speed)
-    _write_caption(cfg, base, track, speed, scene.rings, episode, cover_ms, shape, story)
+    story = _pick_story(history, shape, mode, speed, variant)
+    _write_caption(cfg, base, track, speed, scene.rings, episode, cover_ms, shape, story, n_balls)
     if opts.remove_song and cfg.get("remove_used_songs", True) and os.environ.get("WORKER_URL"):
         import cloud_sync
         cloud_sync.remove_music(track.name)       # never pick this song again
@@ -144,7 +149,7 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     _append_history(history, {"time": stamp, "track": track.name, "video": video.name,
                               "theme": theme, "rings": scene.rings, "speed": speed,
                               "song_start_s": round(start * speed, 2), "hook": fx.get("hook"),
-                              "mode": mode, "shape": shape, "trail": fx.get("trail"), "theme2": fx.get("theme2"),
+                              "mode": mode, "shape": shape, "balls": variant, "trail": fx.get("trail"), "theme2": fx.get("theme2"),
                               "episode": episode, "seconds": round(seconds, 1),
                               "story": story["id"]})
     return video
@@ -173,6 +178,9 @@ def _scale_windows(windows: list, total: int) -> list:
     return scaled[:-1] + [Window(last.start, last.end, max(5, last.rings + fix))]
 
 
+BALL_VARIANTS = {"single": (1, 0.0), "two-balls": (2, 0.0), "growing": (1, 0.55)}  # (balls, px/bounce)
+GROW_START_R = 7
+
 RING_SHAPES = {"circle": 0, "square": 4, "pentagon": 5, "hexagon": 6, "octagon": 8}   # name: sides
 
 GAME_MODES = {                      # name: (gravity x, gravity y)  px/s²
@@ -186,8 +194,9 @@ GAME_MODES = {                      # name: (gravity x, gravity y)  px/s²
 
 def _game_mode(cfg: dict) -> tuple[str, tuple, int]:
     weights = cfg.get("game_mode_weights", {"classic": 4, "heavy": 2, "anti-gravity": 1, "sideways": 1, "zero-g": 2})
-    names = [n for n in weights if n in GAME_MODES]
-    mode = random.choices(names, [weights[n] for n in names])[0]
+    # weights become repeats in the list; stats skips the modes of the last videos
+    pool = [n for n in weights if n in GAME_MODES for _ in range(int(weights[n]))]
+    mode = stats.weighted_choice(pool, "mode")
     gx, gy = GAME_MODES[mode]
     if mode == "sideways" and random.random() < 0.5:
         gx = -gx
@@ -261,7 +270,7 @@ def _encode(cfg: dict, scene: Scene, theme: str, feats: dict, fx: dict, states: 
 
 def _write_caption(cfg: dict, base: Path, track: Path, speed: float, rings: int,
                    episode: int | None, cover_ms: int | None = None, shape: str = "circle",
-                   story: dict | None = None) -> None:
+                   story: dict | None = None, balls: int = 1) -> None:
     """Plain caption (.txt, phone panel) + per-platform titles/captions (.social.json)."""
     hook = random.choice(cfg["hooks"])
     genre = broll_auto.genre_tags(track.stem)
@@ -269,17 +278,17 @@ def _write_caption(cfg: dict, base: Path, track: Path, speed: float, rings: int,
     tags = " ".join(dict.fromkeys(genre + cfg["hashtags"].split()))
     day = f"Day {episode} · " if episode else ""
     base.with_suffix(".txt").write_text(f"{day}{hook}\n\n🎵 {song}\n{rings} rings\n\n{tags}\n", "utf-8")
-    meta = social_meta.build(hook, track.stem, speed, rings, genre, random.Random(), episode, shape, story)
+    meta = social_meta.build(hook, track.stem, speed, rings, genre, random.Random(), episode, shape, story, balls)
     if cover_ms is not None:
         meta["cover_ms"] = cover_ms
     social_meta.write(base.with_suffix(".social.json"), meta)
 
 
-def _pick_story(history: Path, shape: str, mode: str, speed: float) -> dict:
-    """Long caption read that fits this video and was not used in the last 12 posts."""
+def _pick_story(history: Path, shape: str, mode: str, speed: float, variant: str = "single") -> dict:
+    """Long caption read that fits this video; no story repeats until all were used."""
     items = json.loads(history.read_text("utf-8")) if history.exists() else []
-    recent = [h.get("story") for h in items[-12:] if h.get("story")]
-    fits = [shape, mode, "music"] + (["speed"] if speed != 1.0 else [])
+    recent = stories.used_this_round([h.get("story") for h in items if h.get("story")])
+    fits = [shape, mode, variant, "music"] + (["speed"] if speed != 1.0 else [])
     return stories.pick(random.Random(), fits, recent)
 
 
@@ -299,6 +308,7 @@ def main() -> None:
     ap.add_argument("--seconds", type=float, help="override duration")
     ap.add_argument("--rings", type=int, help="override ring count")
     ap.add_argument("--theme", choices=list(render.THEMES))
+    ap.add_argument("--balls", choices=list(BALL_VARIANTS), help="tek top / iki top / büyüyen top")
     ap.add_argument("--shape", choices=list(RING_SHAPES), help="halka şekli (yoksa rastgele)")
     ap.add_argument("--song", help="şarkı adı (parçası yeter) veya dosya yolu")
     ap.add_argument("--start", help="şarkının başlangıç noktası, ör. 1:05 veya 65")

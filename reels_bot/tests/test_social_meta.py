@@ -60,3 +60,12 @@ def test_write_and_read_roundtrip(tmp_path):
     social_meta.write(p, _meta())
     assert social_meta.read(p)["youtube"]["categoryId"] == "24"
     assert social_meta.read(tmp_path / "missing.json") is None
+
+
+def test_every_story_is_told_once_before_any_repeats():
+    import stories
+    rnd, told = random.Random(2), []
+    for _ in range(len(stories.STORIES)):
+        told.append(stories.pick(rnd, ["hexagon", "music"], stories.used_this_round(told))["id"])
+    assert len(set(told)) == len(stories.STORIES)           # a full round, no repeats
+    assert stories.used_this_round(told) == []               # then it starts over

@@ -24,7 +24,9 @@ import numpy as np
 TWO_PI = 2 * math.pi
 GRAVITY_DEFAULT = 1500.0
 TAIL_RINGS = 400  # closed rings beyond the last tunnel (never broken)
-TRAPPED_PAUSE_S = (1.2, 2.6)  # time the ball spends trapped between two escapes
+TRAPPED_PAUSE_S = (1.2, 2.6)
+GROW_MAX_R = 30.0             # growing ball stops here (gap is ~135 px wide)
+GROW_ON_ESCAPE = 1.5          # extra radius each time the ball breaks out  # time the ball spends trapped between two escapes
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,8 @@ class Scene:
     offsets: tuple            # per-ring gap angle (relative to the global rotation)
     gravity: tuple = (0.0, GRAVITY_DEFAULT)   # game mode: direction + strength (px/s²)
     sides: int = 0            # ring shape: 0 = circle, 4 = square, 6 = hexagon ...
+    balls: int = 1            # 2 = a second ball bounces inside too (ball-ball collisions)
+    grow_px: float = 0.0      # growing ball: radius added on every wall hit
     shape_phase: float = 0.0  # polygon orientation (rad)
 
 
@@ -96,6 +100,8 @@ class FrameState:
     impacts: tuple = ()       # ((angle, age), ...) light ripples on the border
     shock_age: float = 9.0    # seconds since the last escape started (shockwave)
     ball_dir: float = 0.0     # velocity direction (for stretch)
+    ball_r: float = 0.0       # current ball radius (growing mode; 0 = scene.ball_r)
+    extra: tuple = ()         # other balls: ((x, y, dir, trail), ...)
 
 
 def ang_diff(a: float, b: float) -> float:
@@ -196,6 +202,11 @@ class Ball:
                 hits.append(((i + 1) * h, math.atan2(self.p[1], self.p[0])))
         return hits
 
+    def reset_energy(self) -> None:
+        """After a ball-ball collision the speed changed: make it the new conserved energy."""
+        v2 = self.v[0] ** 2 + self.v[1] ** 2
+        self.energy = 0.5 * v2 - (self.g[0] * self.p[0] + self.g[1] * self.p[1])
+
     def _deepest_face(self) -> tuple | None:
         """Unit normal of the wall the ball is pushing through (None = no contact)."""
         if not self.normals:
@@ -257,6 +268,26 @@ class Ball:
         self.v = [math.cos(d) * v, math.sin(d) * v]
 
 
+def collide_balls(a: Ball, b: Ball, ra: float, rb: float) -> bool:
+    """Elastic collision of two equal-mass balls (swap the velocity along the contact)."""
+    dx, dy = b.p[0] - a.p[0], b.p[1] - a.p[1]
+    d = math.hypot(dx, dy)
+    if d >= ra + rb or d < 1e-6:
+        return False
+    nx, ny = dx / d, dy / d
+    rel = (a.v[0] - b.v[0]) * nx + (a.v[1] - b.v[1]) * ny
+    if rel <= 0:                                   # already moving apart
+        return False
+    a.v = [a.v[0] - rel * nx, a.v[1] - rel * ny]
+    b.v = [b.v[0] + rel * nx, b.v[1] + rel * ny]
+    push = (ra + rb - d) / 2 + 0.5
+    a.p = [a.p[0] - nx * push, a.p[1] - ny * push]
+    b.p = [b.p[0] + nx * push, b.p[1] + ny * push]
+    a.reset_energy()
+    b.reset_energy()
+    return True
+
+
 def _signed(a: float) -> float:
     return (a + math.pi) % TWO_PI - math.pi
 
@@ -273,9 +304,16 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
     n_play = int(play_s * fps)
     n_total = n_play + int(outro_s * fps)
     ball = Ball(wall, scene.ball_speed, rnd, scene.gravity, scene.sides, scene.shape_phase)
+    radius = float(scene.ball_r)
+    others = [Ball(wall, scene.ball_speed, rnd, scene.gravity, scene.sides, scene.shape_phase)
+              for _ in range(scene.balls - 1)]
+    for o in others:                                # start on the other side of the core
+        o.p = [-ball.p[0], -ball.p[1]]
+    other_trails: list[list] = [[] for _ in others]
     rot, omega = rnd.uniform(0, TWO_PI), 0.0
     cruise_phase = rnd.uniform(0, TWO_PI)
     hits_ahead = ball.predict_hits(2.5, dt)
+    others_ahead: list = []
     removed_f = 0.0
     w_idx, escaping = 0, False
     esc_rate, esc_target, done_rings, esc_elapsed = 0.0, 0, 0, 0.0
@@ -288,6 +326,12 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
 
     def gap_at(k: int, r: float) -> float:
         return r + float(offs[min(k, len(offs) - 1)])
+
+    def grow(amount: float) -> None:
+        nonlocal radius
+        if scene.grow_px and radius < GROW_MAX_R:
+            radius = min(GROW_MAX_R, radius + amount)
+            ball.wall = scene.inner_r - radius
 
     def start_escape(f: int, win: Window) -> None:
         nonlocal escaping, esc_target, esc_rate, flash, esc_elapsed, shock_age
@@ -313,7 +357,7 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
                 if aim_i is not None and t + hits_ahead[aim_i][0] > win.start * dt + 1.5:
                     aim_i = None
             # the hits we must NOT let into the gap: every hit before the aimed one (max 2)
-            guard = hits_ahead[: aim_i if aim_i is not None else 2][:2]
+            guard = hits_ahead[: aim_i if aim_i is not None else 2][:2] + others_ahead
             if aim_i is not None:
                 ht, ha = hits_ahead[aim_i]
                 target = _signed(ha - gap_at(k, rot)) / max(ht, dt)
@@ -350,8 +394,8 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
                 esc_ang += off * min(1.0, dt * 5.0)
             out_r = min(62.0, esc_elapsed * 420.0) + 6.0 * math.sin(t * 5.0) * min(1.0, esc_elapsed * 4)
             # the closed ring at the end of the tunnel sweeps in and pushes the ball back
-            blocker_r = scene.inner_r + (esc_target - removed_f) * scene.spacing - scene.ball_r - 1.0
-            wob = max(wall, min(wall + max(0.0, out_r), blocker_r))
+            blocker_r = scene.inner_r + (esc_target - removed_f) * scene.spacing - radius - 1.0
+            wob = max(ball.wall, min(ball.wall + max(0.0, out_r), blocker_r))
             ball.p = ball.wall_point(esc_ang, wob)
             g = esc_ang
             for _ in range(min(4, 2 * (k - removed_prev))):
@@ -364,6 +408,7 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
                 w_idx += 1
                 # real bounce off the closed ring: radial speed flips, the ring's spin
                 # carries a little tangential speed — no random direction change
+                grow(GROW_ON_ESCAPE)
                 ball.bounce_inward(esc_ang, omega)
                 impacts.append([esc_ang, 0.0])
                 squash, squash_ang = 1.0, esc_ang
@@ -375,6 +420,7 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
             for off_t, ang in hits:
                 impacts.append([ang, 0.0])
                 squash, squash_ang = 1.0, ang
+                grow(scene.grow_px)
                 if win and t >= win.start * dt - 0.4 and ang_diff(ang, gap_at(k, rot)) < scene.hw:
                     start_escape(f, win)                 # the gap met the ball → break out
                     break
@@ -383,10 +429,19 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
         else:
             removed_f = float(scene.rings)
             escaping = False
+        if playing and others:
+            others_ahead = []
+            for o in others:
+                o.wall = scene.inner_r - radius
+                o.step(dt)
+                if not escaping and collide_balls(ball, o, radius, radius):
+                    hits_ahead = ball.predict_hits(2.5, dt)
+                others_ahead += o.predict_hits(0.6, dt)[:2]
 
         target_open = 1.0 if (escaping or not playing) else 0.0
         openness += (target_open - openness) * (0.55 if target_open > openness else 0.25)
         trail = ([tuple(ball.p)] + trail)[:14] if playing else trail[1:]
+        other_trails = [([tuple(o.p)] + tr)[:14] if playing else tr[1:] for o, tr in zip(others, other_trails)]
         particles = _step_particles(particles, dt)
         impacts = [[a, age + dt] for a, age in impacts if age + dt < 0.6][-6:]
         flash *= 0.86
@@ -401,7 +456,9 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
             outro=-1.0 if playing else (f - n_play) / max(1, n_total - n_play - 1),
             hit_flash=flash, open=openness,
             squash=squash, squash_ang=squash_ang, impacts=tuple(tuple(i) for i in impacts),
-            shock_age=shock_age, ball_dir=math.atan2(vy, vx),
+            shock_age=shock_age, ball_dir=math.atan2(vy, vx), ball_r=radius,
+            extra=tuple((o.p[0], o.p[1], math.atan2(o.v[1], o.v[0]), tuple(tr)) if playing
+                        else (math.nan, math.nan, 0.0, tuple(tr)) for o, tr in zip(others, other_trails)),
         ))
     return states
 

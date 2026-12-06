@@ -23,6 +23,7 @@ MAX_AGE_DAYS = 30
 MIN_AGE_HOURS = 20            # too early to judge a post before this
 EXPLORE = 0.25                # share of picks that ignore the numbers (keep testing new things)
 MIN_SAMPLES = 2               # an option needs this many judged videos before it counts
+RECENT_AVOID = 2              # never reuse a value from the last 2 videos (when enough choices)
 
 
 def _load(path: Path) -> list[dict]:
@@ -54,16 +55,30 @@ def score(entry: dict) -> float | None:
     return views + 20 * ((st.get("ig_shares") or 0) + (st.get("ig_saved") or 0))
 
 
+def without_recent(options: list, key: str, items: list[dict]) -> list:
+    """Variety rule: drop the values of `key` used by the last videos, so the same
+    shape / mode / theme never comes back to back. With 4+ distinct values the last
+    2 are skipped, with 2-3 values only the last one; something is always left."""
+    distinct = list(dict.fromkeys(options))
+    skip_n = min(RECENT_AVOID, len(distinct) - 2) if len(distinct) >= 4 else min(1, len(distinct) - 1)
+    recent = [h.get(key) for h in items if h.get(key) is not None][-skip_n:] if skip_n > 0 else []
+    kept = [o for o in options if o not in recent]
+    return kept or options
+
+
 def weighted_choice(options: list, key: str, rnd: random.Random | None = None,
                     path: Path = HISTORY) -> object:
     """Pick from `options`, favouring values of `key` whose past videos scored higher.
-    Unknown / rarely tried options keep a neutral weight so they still get tested."""
+    Unknown / rarely tried options keep a neutral weight so they still get tested.
+    Values used by the most recent videos are left out first (see without_recent)."""
     rnd = rnd or random
     if not options:
         return None
+    history = _load(path)
+    options = without_recent(options, key, history)
     if rnd.random() < EXPLORE:
         return rnd.choice(options)
-    scored = [(h.get(key), s) for h in _load(path) if (s := score(h)) is not None]
+    scored = [(h.get(key), s) for h in history if (s := score(h)) is not None]
     if len(scored) < 4:
         return rnd.choice(options)
     med = statistics.median(s for _, s in scored) or 1.0

@@ -85,6 +85,11 @@ YT_TITLES = [
     "{rings} {shape}Rings vs 1 Bouncing Ball 😮",
     "Satisfying Ball Escape: {rings} {shape}Rings",
 ]
+YT_TITLES_TWO = [
+    "2 Balls vs {rings} {shape}Rings 🤯",
+    "Can 2 Balls Break {rings} {shape}Rings?",
+    "Two Bouncing Balls Escape {rings} {shape}Rings 😮",
+]
 
 
 def _shape_word(shape: str) -> str:
@@ -113,7 +118,7 @@ def _assemble(parts: list[str], limit: int, story: dict | None, at: int) -> str:
 
 def build(hook: str, track_stem: str, speed: float, rings: int,
           genre_tags: list[str], rnd: random.Random, episode: int | None = None,
-          shape: str = "circle", story: dict | None = None) -> dict:
+          shape: str = "circle", story: dict | None = None, balls: int = 1) -> dict:
     """Return {'instagram': {...}, 'youtube': {...}, 'tiktok': {...}} for one video.
     `episode` numbers the daily series ("Day 12") so viewers binge the others;
     `story` is a long read (stories.py) that keeps people on the post while it loops."""
@@ -123,7 +128,7 @@ def build(hook: str, track_stem: str, speed: float, rings: int,
     ig_tags = _dedupe(genre_tags[:2] + BASE_IG)[:IG_MAX_TAGS]
     tt_tags = _dedupe(BASE_TT[:1] + genre_tags[:1] + BASE_TT[1:])[:5]
     yt_hashtags = _dedupe(BASE_YT_HASHTAGS + genre_tags[:2])
-    title = rnd.choice(YT_TITLES).format(rings=rings, shape=_shape_word(shape))
+    title = rnd.choice(YT_TITLES_TWO if balls > 1 else YT_TITLES).format(rings=rings, shape=_shape_word(shape))
     info = f"🎵 {song}\n🎯 {rings} {_shape_word(shape).lower()}rings"
     ask = rnd.choice(SONG_ASKS)
     return {

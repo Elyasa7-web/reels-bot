@@ -34,3 +34,30 @@ def test_weighted_choice_prefers_the_winner(tmp_path):
 def test_weighted_choice_is_random_without_data(tmp_path):
     p = _hist(tmp_path, [])
     assert stats.weighted_choice(["x"], "theme", random.Random(1), p) == "x"
+
+
+def test_variety_skips_the_last_two_shapes():
+    import stats
+    shapes = ["circle", "circle", "hexagon", "square", "pentagon", "octagon"]
+    hist = [{"shape": "square"}, {"shape": "circle"}]
+    assert set(stats.without_recent(shapes, "shape", hist)) == {"hexagon", "pentagon", "octagon"}
+
+
+def test_variety_with_three_options_only_skips_the_last_one():
+    import stats
+    variants = ["single", "single", "two-balls", "growing"]
+    assert set(stats.without_recent(variants, "balls", [{"balls": "growing"}, {"balls": "single"}])) \
+        == {"two-balls", "growing"}
+
+
+def test_never_the_same_shape_twice_in_a_row(tmp_path):
+    import json
+    import random
+    import stats
+    path = tmp_path / "h.json"
+    items, rnd = [], random.Random(5)
+    for _ in range(40):
+        path.write_text(json.dumps(items), "utf-8")
+        s = stats.weighted_choice(["circle", "hexagon", "square", "pentagon", "octagon"], "shape", rnd, path)
+        assert not items or s not in [h["shape"] for h in items[-2:]]
+        items.append({"shape": s})

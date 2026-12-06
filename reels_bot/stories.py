@@ -51,7 +51,24 @@ STORIES: list[dict] = [
     {"id": "tesla", "tags": ["any"], "title": "⚡ Nikola Tesla and the current in your walls",
      "text": "Nikola Tesla was born in 1856 in a village in today's Croatia. He arrived in New York in 1884 and briefly worked for Thomas Edison, who believed in direct current. Tesla believed in alternating current, which could carry electricity much farther. The rivalry became known as the War of the Currents, and in the end alternating current won: it is the power in your walls today. In 1893 Tesla's system lit the Chicago World's Fair, and soon after it carried electricity from the generators at Niagara Falls. He held around 300 patents worldwide and imagined wireless communication long before phones. Yet he died in 1943 in a New York hotel room with very little money, and today the scientific unit for the strength of a magnetic field, the tesla, carries his name."},
 ]
+from stories_extra import EXTRA_STORIES  # noqa: E402
+
+STORIES = STORIES + EXTRA_STORIES
 _BY_ID = {s["id"]: s for s in STORIES}
+
+
+def used_this_round(history_ids: list[str]) -> list[str]:
+    """Stories already told in the current round. A round ends when every story has
+    been used once; then all of them are available again (start over)."""
+    known = {s["id"] for s in STORIES}
+    used: set[str] = set()
+    for sid in history_ids:
+        if sid not in known:
+            continue
+        used.add(sid)
+        if len(used) == len(known):
+            used = set()
+    return list(used)
 
 
 def pick(rnd: random.Random, fits: list[str], recent: list[str]) -> dict:

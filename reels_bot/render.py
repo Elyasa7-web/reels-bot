@@ -355,35 +355,52 @@ def _draw_sprites(st: FrameState) -> np.ndarray:
         s = size * (0.4 + 0.6 * life)
         col = tuple(int(v * life) for v in th_c)
         d.ellipse((cx + x - s, cy + y - s, cx + x + s, cy + y + s), fill=col)
-    pts = st.trail[:10]
-    n = len(pts)
-    for i in range(n - 1, 0, -1):
-        f = 1 - i / n
-        (x0, y0), (x1, y1) = (pts[i][0] * z, pts[i][1] * z), (pts[i - 1][0] * z, pts[i - 1][1] * z)
-        d.line((cx + x0, cy + y0, cx + x1, cy + y1), fill=_trail_color(st.hue, i, f),
-               width=max(2, int(sc.ball_r * (2.2 if _G["fx"].get("trail") in ("glow", "fire") else 1.7) * f)))
-    bx, by = st.ball[0] * z, st.ball[1] * z
+    radius = st.ball_r or sc.ball_r                     # growing mode changes it every frame
+    for x, y, bdir, trail in st.extra:                  # second ball: its own colour, no squash
+        if math.isnan(x):
+            continue
+        hue2 = (st.hue + 0.5) % 1.0
+        _draw_trail(d, trail, hue2, radius, z)
+        _draw_ball(d, x * z, y * z, radius, hue2, bdir, 1.18, 0.88, st.open, st.t + 1.0)
+    _draw_trail(d, st.trail, st.hue, radius, z)
     # squash on impact (flattened along the wall normal), stretch along velocity in flight
     if st.squash > 0.05:
         axis, a_s, b_s = st.squash_ang, 1 - 0.38 * st.squash, 1 + 0.3 * st.squash
     else:
         axis, a_s, b_s = st.ball_dir, 1.18, 0.88
+    _draw_ball(d, st.ball[0] * z, st.ball[1] * z, radius, st.hue, axis, a_s, b_s, st.open, st.t)
+    return np.asarray(img, np.float32) / 255
+
+
+def _draw_trail(d: ImageDraw.ImageDraw, trail: tuple, hue: float, radius: float, z: float) -> None:
+    cx, cy = _G["cx"], _G["cy"]
+    pts = trail[:10]
+    n = len(pts)
+    thick = 2.2 if _G["fx"].get("trail") in ("glow", "fire") else 1.7
+    for i in range(n - 1, 0, -1):
+        f = 1 - i / n
+        (x0, y0), (x1, y1) = (pts[i][0] * z, pts[i][1] * z), (pts[i - 1][0] * z, pts[i - 1][1] * z)
+        d.line((cx + x0, cy + y0, cx + x1, cy + y1), fill=_trail_color(hue, i, f),
+               width=max(2, int(radius * thick * f)))
+
+
+def _draw_ball(d: ImageDraw.ImageDraw, bx: float, by: float, radius: float, hue: float,
+               axis: float, a_s: float, b_s: float, openness: float, t: float) -> None:
+    """Squash/stretch ball with a white core and a spinning four-point sparkle."""
+    cx, cy = _G["cx"], _G["cy"]
     ca, sa = math.cos(axis), math.sin(axis)
-    for rad, col in ((sc.ball_r, _hue_rgb(st.hue)), (sc.ball_r * 0.5, (255, 255, 255))):
+    for rad, col in ((radius, _hue_rgb(hue)), (radius * 0.5, (255, 255, 255))):
         pts = []
-        for k in range(20):
-            t = k / 20 * 2 * math.pi
-            ex, ey = math.cos(t) * rad * a_s, math.sin(t) * rad * b_s
+        for k in range(24):
+            a = k / 24 * 2 * math.pi
+            ex, ey = math.cos(a) * rad * a_s, math.sin(a) * rad * b_s
             pts.append((cx + bx + ex * ca - ey * sa, cy + by + ex * sa + ey * ca))
         d.polygon(pts, fill=col)
-    # four-point star sparkle on the ball (spins, grows while escaping)
-    spike = sc.ball_r * (1.8 + 1.4 * st.open)
-    rot = st.t * 2.0
+    spike = radius + min(radius, 14.0) * (0.8 + 1.4 * openness)    # stays tidy on a big ball
     for k in range(4):
-        a = rot + k * math.pi / 2
+        a = t * 2.0 + k * math.pi / 2
         d.line((cx + bx, cy + by, cx + bx + math.cos(a) * spike, cy + by + math.sin(a) * spike),
-               fill=_hue_rgb(st.hue, 0.9, 0.35), width=2)
-    return np.asarray(img, np.float32) / 255
+               fill=_hue_rgb(hue, 0.9, 0.35), width=2)
 
 
 def _post(buf: np.ndarray, beat: float, idx: int = 0) -> np.ndarray:
