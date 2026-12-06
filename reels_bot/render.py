@@ -142,8 +142,8 @@ def _draw_overlays(img: Image.Image, st: FrameState, idx: int) -> None:
         ca, cb = (tuple(int(255 * min(1.0, float(v))) for v in pal[k]) for k in (0, 1))
         # s_disp is continuous, so the bar glides instead of jumping ring by ring
         effects.progress_bar(img, st.s_disp / max(1, sc.rings), ca, cb, st.t)
-    if fx.get("episode") and st.outro < 0:               # series badge: "DAY 12"
-        ImageDraw.Draw(img).text((_G["cx"], _G["h"] * 0.86), f"DAY {fx['episode']}", font=_font(48),
+    if fx.get("episode") and st.outro < 0:               # series badge: "PART 12"
+        ImageDraw.Draw(img).text((_G["cx"], _G["h"] * 0.86), f"PART {fx['episode']}", font=_font(48),
                                  fill=(225, 225, 235), anchor="mm", stroke_width=3, stroke_fill=(0, 0, 0))
     in_finale = idx >= fx.get("finale_start", 10 ** 9)
     label = effects.finale_label(sc.rings - st.removed, sc.rings, in_finale, st.outro)

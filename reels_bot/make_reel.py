@@ -276,7 +276,7 @@ def _write_caption(cfg: dict, base: Path, track: Path, speed: float, rings: int,
     genre = broll_auto.genre_tags(track.stem)
     song = track.stem + (" (Sped Up)" if speed != 1.0 else "")
     tags = " ".join(dict.fromkeys(genre + cfg["hashtags"].split()))
-    day = f"Day {episode} · " if episode else ""
+    day = f"Part {episode} · " if episode else ""
     base.with_suffix(".txt").write_text(f"{day}{hook}\n\n🎵 {song}\n{rings} rings\n\n{tags}\n", "utf-8")
     meta = social_meta.build(hook, track.stem, speed, rings, genre, random.Random(), episode, shape, story, balls)
     if cover_ms is not None:
@@ -293,10 +293,11 @@ def _pick_story(history: Path, shape: str, mode: str, speed: float, variant: str
 
 
 def _next_episode(history: Path) -> int:
-    """Series number = how many daily videos the channel already has + 1, so the
-    count matches the real channel (videos made before numbering existed count too)."""
+    """Series number ("Part N"): the last numbered video + 1. Numbering started with
+    Part 1 on 2026-12-06; older and test videos are not counted, since every
+    platform has a different number of them."""
     items = json.loads(history.read_text("utf-8")) if history.exists() else []
-    return 1 + max([int(h.get("episode") or 0) for h in items] + [len(items)])
+    return 1 + max([int(h.get("episode") or 0) for h in items] + [0])
 
 
 def _append_history(path: Path, entry: dict) -> None:

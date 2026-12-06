@@ -120,10 +120,10 @@ def build(hook: str, track_stem: str, speed: float, rings: int,
           genre_tags: list[str], rnd: random.Random, episode: int | None = None,
           shape: str = "circle", story: dict | None = None, balls: int = 1) -> dict:
     """Return {'instagram': {...}, 'youtube': {...}, 'tiktok': {...}} for one video.
-    `episode` numbers the daily series ("Day 12") so viewers binge the others;
+    `episode` numbers the series ("Part 12") so viewers binge the others;
     `story` is a long read (stories.py) that keeps people on the post while it loops."""
     song = _song_label(track_stem, speed)
-    day = f"Day {episode} · " if episode else ""
+    day = f"Part {episode} · " if episode else ""
     genre_words = [t.lstrip("#") for t in genre_tags]
     ig_tags = _dedupe(genre_tags[:2] + BASE_IG)[:IG_MAX_TAGS]
     tt_tags = _dedupe(BASE_TT[:1] + genre_tags[:1] + BASE_TT[1:])[:5]

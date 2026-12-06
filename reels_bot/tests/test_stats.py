@@ -63,13 +63,13 @@ def test_never_the_same_shape_twice_in_a_row(tmp_path):
         items.append({"shape": s})
 
 
-def test_episode_continues_from_the_real_number_of_videos(tmp_path):
+def test_part_number_continues_the_numbered_series(tmp_path):
     import json
     from make_reel import _next_episode
     h = tmp_path / "history.json"
     old = [{"video": f"v{i}.mp4"} for i in range(10)] + [{"video": "v10.mp4", "episode": 1}]
     h.write_text(json.dumps(old), "utf-8")
-    assert _next_episode(h) == 12                 # 11 videos exist → the next one is Day 12
-    h.write_text(json.dumps(old + [{"video": "v11.mp4", "episode": 12}]), "utf-8")
-    assert _next_episode(h) == 13
+    assert _next_episode(h) == 2                  # unnumbered old/test videos do not count
+    h.write_text(json.dumps(old + [{"video": "v11.mp4", "episode": 2}]), "utf-8")
+    assert _next_episode(h) == 3
     assert _next_episode(tmp_path / "missing.json") == 1

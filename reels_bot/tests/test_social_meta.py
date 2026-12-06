@@ -32,7 +32,7 @@ def test_long_story_goes_into_every_caption_within_limits():
     assert story["title"] in m["youtube"]["description"]
     assert story["title"] in m["tiktok"]["caption"] and len(m["tiktok"]["caption"]) <= 2200
     assert "Hexagon" in m["youtube"]["title"] and "hexagon rings" in m["youtube"]["tags"]
-    assert m["instagram"]["caption"].startswith("Day 7 · wait for it")   # hook stays first
+    assert m["instagram"]["caption"].startswith("Part 7 · wait for it")   # hook stays first
 
 
 def test_story_pick_fits_the_video_and_skips_recent_ones():
