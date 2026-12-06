@@ -61,17 +61,61 @@ def speed_lines(w: int, h: int, r0: float, strength: float, seed: int) -> np.nda
     return np.asarray(img, np.float32)[..., None] / 255
 
 
-def progress_bar(img: Image.Image, frac: float, color: tuple) -> None:
-    """Rounded progress bar near the top; glows brighter as it fills."""
+BAR_SS = 3                    # supersampling: drawn 3x larger, scaled down = smooth edges
+BAR_W, BAR_H, BAR_Y = 0.62, 16, 150
+BAR_PAD = 26                  # room around the bar for the glow
+
+
+def _bar_gradient(width: int, height: int, ca: tuple, cb: tuple) -> Image.Image:
+    x = np.linspace(0.0, 1.0, width, dtype=np.float32)[None, :, None]
+    row = np.asarray(ca, np.float32) * (1 - x) + np.asarray(cb, np.float32) * x
+    return Image.fromarray(np.repeat(row, height, axis=0).clip(0, 255).astype(np.uint8), "RGB")
+
+
+def progress_bar(img: Image.Image, frac: float, ca: tuple, cb: tuple | None = None, t: float = 0.0) -> None:
+    """Glossy progress bar near the top: anti-aliased, two-colour gradient, soft glow
+    under the filled part, a light sweep running along it and a glowing head."""
+    from PIL import ImageFilter
+
+    cb = cb or ca
+    frac = min(1.0, max(0.0, frac))
     w = img.width
-    bw, bh = int(w * 0.62), 14
-    x0, y0 = (w - bw) // 2, 150
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle((x0, y0, x0 + bw, y0 + bh), radius=bh // 2, fill=(40, 40, 48))
-    fill = int(bw * min(1.0, max(0.0, frac)))
-    if fill > bh:
-        d.rounded_rectangle((x0, y0, x0 + fill, y0 + bh), radius=bh // 2, fill=color)
-        d.ellipse((x0 + fill - bh, y0 - 3, x0 + fill + 3, y0 + bh + 3), fill=(255, 255, 255))
+    bw, bh, pad, s = int(w * BAR_W), BAR_H, BAR_PAD, BAR_SS
+    lw, lh = bw + 2 * pad, bh + 2 * pad
+    fill = bw * frac
+    r = bh * s // 2
+    box = (pad * s, pad * s, (pad + bw) * s, (pad + bh) * s)
+
+    big = Image.new("RGBA", (lw * s, lh * s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(big)
+    d.rounded_rectangle(box, radius=r, fill=(14, 14, 22, 175), outline=(255, 255, 255, 70), width=s)
+    mask = Image.new("L", big.size, 0)
+    if fill > 0.5:
+        right = (pad + max(fill, bh)) * s
+        ImageDraw.Draw(mask).rounded_rectangle((box[0], box[1], right, box[3]), radius=r, fill=255)
+        grad = _bar_gradient(bw * s, bh * s, ca, cb)
+        colour = Image.new("RGB", big.size)
+        colour.paste(grad, (box[0], box[1]))
+        # light sweep: a soft bright band gliding along the filled part
+        sweep = ((t * 0.45) % 1.0) * max(fill, bh) * s + box[0]
+        xs = np.arange(big.size[0], dtype=np.float32)
+        band = np.exp(-((xs - sweep) / (bh * s * 2.2)) ** 2)[None, :, None] * 90
+        top = np.zeros((big.size[1], 1, 1), np.float32)
+        top[box[1]: box[1] + (box[3] - box[1]) // 2] = 1.0          # glossy upper half
+        arr = np.asarray(colour, np.float32) + band + top * 38
+        colour = Image.fromarray(arr.clip(0, 255).astype(np.uint8), "RGB")
+        big.paste(colour, (0, 0), mask)
+        hx, hy = right - r, (box[1] + box[3]) // 2                   # glowing head
+        hr = int(bh * s * 0.78)
+        d.ellipse((hx - hr, hy - hr, hx + hr, hy + hr), fill=(255, 255, 255, 255))
+        ImageDraw.Draw(mask).ellipse((hx - hr, hy - hr, hx + hr, hy + hr), fill=255)
+    layer = big.resize((lw, lh), Image.LANCZOS)
+    if fill > 0.5:
+        glow_a = mask.resize((lw, lh), Image.LANCZOS).filter(ImageFilter.GaussianBlur(7))
+        glow = Image.new("RGBA", (lw, lh), tuple(int(v) for v in ca) + (0,))
+        glow.putalpha(glow_a.point(lambda v: int(v * 0.85)))
+        img.paste(glow, ((w - bw) // 2 - pad, BAR_Y - pad), glow)
+    img.paste(layer, ((w - bw) // 2 - pad, BAR_Y - pad), layer)
 
 
 def finale_label(left: int, total: int, in_finale: bool, outro: float) -> tuple[str, float] | None:

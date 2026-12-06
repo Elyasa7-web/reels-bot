@@ -32,3 +32,15 @@ def test_dither_is_tiny():
     grain = effects.make_grain(8, 8, 1)
     assert np.abs(grain).max() <= effects.GRAIN + 1e-7
     assert not np.allclose(effects.dither(np.zeros((8, 8, 3), np.float32), grain, 1), 0)
+
+
+def test_progress_bar_draws_smooth_gradient_bar():
+    from PIL import Image
+    import effects
+    img = Image.new("RGB", (1080, 400))
+    effects.progress_bar(img, 0.5, (255, 0, 0), (0, 0, 255), t=1.0)
+    px = img.load()
+    y = effects.BAR_Y + effects.BAR_H // 2
+    left = px[int(1080 * 0.22), y]
+    assert left[0] > left[2]                  # filled part starts red (gradient)
+    assert sum(px[int(1080 * 0.78), y]) < 200   # unfilled part stays dark

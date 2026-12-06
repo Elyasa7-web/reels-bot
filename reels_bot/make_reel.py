@@ -22,6 +22,7 @@ import audio
 import audio_mix
 import broll_auto
 import social_meta
+import stories
 import stats
 import footage
 import numpy as np
@@ -134,7 +135,8 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
 
     if pick.from_queue_line:
         selection.consume_queue_line(ROOT / "queue.txt", pick.from_queue_line)
-    _write_caption(cfg, base, track, speed, scene.rings, episode, cover_ms)
+    story = _pick_story(history, shape, mode, speed)
+    _write_caption(cfg, base, track, speed, scene.rings, episode, cover_ms, shape, story)
     if opts.remove_song and cfg.get("remove_used_songs", True) and os.environ.get("WORKER_URL"):
         import cloud_sync
         cloud_sync.remove_music(track.name)       # never pick this song again
@@ -143,7 +145,8 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
                               "theme": theme, "rings": scene.rings, "speed": speed,
                               "song_start_s": round(start * speed, 2), "hook": fx.get("hook"),
                               "mode": mode, "shape": shape, "trail": fx.get("trail"), "theme2": fx.get("theme2"),
-                              "episode": episode, "seconds": round(seconds, 1)})
+                              "episode": episode, "seconds": round(seconds, 1),
+                              "story": story["id"]})
     return video
 
 
@@ -257,7 +260,8 @@ def _encode(cfg: dict, scene: Scene, theme: str, feats: dict, fx: dict, states: 
 
 
 def _write_caption(cfg: dict, base: Path, track: Path, speed: float, rings: int,
-                   episode: int | None, cover_ms: int | None = None) -> None:
+                   episode: int | None, cover_ms: int | None = None, shape: str = "circle",
+                   story: dict | None = None) -> None:
     """Plain caption (.txt, phone panel) + per-platform titles/captions (.social.json)."""
     hook = random.choice(cfg["hooks"])
     genre = broll_auto.genre_tags(track.stem)
@@ -265,10 +269,18 @@ def _write_caption(cfg: dict, base: Path, track: Path, speed: float, rings: int,
     tags = " ".join(dict.fromkeys(genre + cfg["hashtags"].split()))
     day = f"Day {episode} · " if episode else ""
     base.with_suffix(".txt").write_text(f"{day}{hook}\n\n🎵 {song}\n{rings} rings\n\n{tags}\n", "utf-8")
-    meta = social_meta.build(hook, track.stem, speed, rings, genre, random.Random(), episode)
+    meta = social_meta.build(hook, track.stem, speed, rings, genre, random.Random(), episode, shape, story)
     if cover_ms is not None:
         meta["cover_ms"] = cover_ms
     social_meta.write(base.with_suffix(".social.json"), meta)
+
+
+def _pick_story(history: Path, shape: str, mode: str, speed: float) -> dict:
+    """Long caption read that fits this video and was not used in the last 12 posts."""
+    items = json.loads(history.read_text("utf-8")) if history.exists() else []
+    recent = [h.get("story") for h in items[-12:] if h.get("story")]
+    fits = [shape, mode, "music"] + (["speed"] if speed != 1.0 else [])
+    return stories.pick(random.Random(), fits, recent)
 
 
 def _next_episode(history: Path) -> int:

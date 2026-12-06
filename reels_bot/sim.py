@@ -24,6 +24,7 @@ import numpy as np
 TWO_PI = 2 * math.pi
 GRAVITY_DEFAULT = 1500.0
 TAIL_RINGS = 400  # closed rings beyond the last tunnel (never broken)
+TRAPPED_PAUSE_S = (1.2, 2.6)  # time the ball spends trapped between two escapes
 
 
 @dataclass(frozen=True)
@@ -128,7 +129,8 @@ def plan_windows(energy: np.ndarray, fps: int, play_s: float, rnd: random.Random
             break
         rate = rnd.uniform(*rate_range)
         windows.append(Window(start, end, max(20, round(rate * (end - start) / fps))))
-        t = end + int(fps * rnd.uniform(2.2, 4.5) * (1.2 - 0.5 * loud))
+        # short trapped pauses keep the video flowing (was up to ~5 s of waiting)
+        t = end + int(fps * rnd.uniform(*TRAPPED_PAUSE_S) * (1.15 - 0.45 * loud))
     rate = rnd.uniform(rate_range[1] * 0.9, rate_range[1] * 1.25)
     windows.append(Window(finale_start, n, max(40, round(rate * (n - finale_start) / fps))))
     return windows
