@@ -72,7 +72,11 @@ def next_from_queue(queue: Path, music_dir: Path) -> Pick | None:
         if not s or s.startswith("#"):
             continue
         parts = [x.strip() for x in s.split("|")]
-        track = find_track(music_dir, parts[0])
+        try:
+            track = find_track(music_dir, parts[0])
+        except SystemExit as e:     # song not uploaded yet: keep the line, try the next one
+            print(f"Kuyruk atlandı: {e}", flush=True)
+            continue
         start = parse_time(parts[1]) if len(parts) > 1 and parts[1] else None
         theme = parts[2] if len(parts) > 2 and parts[2] else None
         rings = int(parts[3]) if len(parts) > 3 and parts[3] else None
