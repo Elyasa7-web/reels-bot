@@ -66,6 +66,7 @@ progress{width:100%;height:8px;margin-top:8px}
       <b>Şarkı yükle</b>
       <div class="meta">mp3 / m4a / wav (en fazla 25 MB) — telefondan da seçebilirsin. Dosya adı, videodaki şarkı adı olur.</div>
       <div class="row"><input type="file" id="musicFile" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg" multiple></div>
+      <label class="chk"><input type="checkbox" id="upPrio" checked> Yüklenen şarkılar öncelik sırasına eklensin (istek şarkılar önce çıkar)</label>
       <div class="meta">💻 Bilgisayardan <b>bütün bir klasörü</b> yüklemek için:</div>
       <div class="row"><input type="file" id="musicFolder" webkitdirectory directory multiple></div>
       <progress id="upProg" class="hide" max="100" value="0"></progress>
@@ -97,10 +98,19 @@ progress{width:100%;height:8px;margin-top:8px}
 
   <section id="queue" class="hide">
     <div class="card">
-      <b>Sıradaki videolar</b>
-      <div class="meta">Her satır bir video, kullanılınca silinir:<br><code>şarkı adı | başlangıç | tema | halka sayısı</code><br>Örn: <code>stressed out | 0:45 | gold</code> — boşsa bot rastgele seçer.<br>Temalar: aurora, gold, mono, sunset, neon, ice, ember</div>
-      <textarea id="queueText" spellcheck="false"></textarea>
-      <div class="row"><button id="saveQueue" class="primary">Kaydet</button></div>
+      <b>▶ Sıradaki üretim</b> <span id="nextTime" class="pill">…</span>
+      <div id="nextInfo" class="meta"></div>
+    </div>
+    <div class="card">
+      <b>⭐ Öncelik sırası</b>
+      <div class="meta">Yukarıdan aşağı sırayla üretilip paylaşılır, her video çıkınca listeden düşer. Liste bitince bot rastgele devam eder. <b>Rastgele</b> bıraktığın ayarı bot kendisi seçer. Başlangıç boşsa şarkının viral kısmından başlar.</div>
+      <div id="qList"></div>
+      <div class="row"><button id="qAdd">+ Şarkı ekle</button><button class="primary" id="qSave">💾 Kaydet</button></div>
+      <details style="margin-top:12px"><summary class="meta">Gelişmiş: metin olarak düzenle</summary>
+        <div class="meta"><code>şarkı | başlangıç | tema | halka | balls=two-balls | shape=hexagon | mode=heavy | seconds=50 | speed=1.18</code></div>
+        <textarea id="queueText" spellcheck="false"></textarea>
+        <div class="row"><button id="saveQueue">Metni kaydet</button></div>
+      </details>
     </div>
   </section>
 
@@ -291,10 +301,18 @@ async function loadMusic() {
   const perDay = times.length * count, days = Math.floor(music.length / Math.max(1, perDay));
   $("#songWarn").classList.toggle("hide", days > 7);
   $("#songWarn").textContent = "⚠️ Şarkılar yaklaşık " + days + " gün yetecek (günde " + perDay + " video). Yeni şarkı ekle!";
+  SONGS = music.map((m) => m.name);
+  const queued = (await readQueue()).map((it) => it.song.toLowerCase());
   $("#musicList").innerHTML = music.length ? music.map((m) => {
-    const name = m.name;
-    return \`<div><span>🎵 \${esc(name)}<br><small class="meta">\${fmtSize(m.size)}</small></span><button class="danger" data-name="\${esc(name)}">Sil</button></div>\`;
+    const name = m.name, pos = queued.indexOf(name.toLowerCase());
+    const star = pos >= 0 ? '<button disabled>⭐ Sırada #' + (pos + 1) + '</button>'
+      : '<button data-prio="' + esc(name) + '">⭐ Öncelik ver</button>';
+    return \`<div><span>🎵 \${esc(name)}<br><small class="meta">\${fmtSize(m.size)}</small></span>\${star}<button class="danger" data-name="\${esc(name)}">Sil</button></div>\`;
   }).join("") : '<div class="empty">Henüz şarkı yok — yukarıdan yükle.</div>';
+  $("#musicList").querySelectorAll("[data-prio]").forEach((b) => b.onclick = async () => {
+    try { const n = await prioritize([b.dataset.prio]); toast("⭐ Öncelik sırasına eklendi (#" + n + ")"); loadMusic(); }
+    catch (e) { toast(e.message); }
+  });
   $("#musicList").querySelectorAll("[data-name]").forEach((b) => b.onclick = async () => {
     if (!confirm(b.dataset.name + " silinsin mi?")) return;
     await api("music?name=" + encodeURIComponent(b.dataset.name), { method: "DELETE" }); loadMusic();
@@ -313,12 +331,17 @@ $("#musicFile").onchange = async (e) => {
   if (!files.length) return toast("Şarkı dosyası bulunamadı");
   const prog = $("#upProg");
   prog.classList.remove("hide");
+  const done = [];
   for (const [i, f] of files.entries()) {
     prog.value = (i / files.length) * 100;
     if (f.size > 25 * 1024 * 1024) { toast(f.name + ": 25 MB'tan büyük, atlandı"); continue; }
     toast("Yükleniyor " + (i + 1) + "/" + files.length + ": " + f.name);
-    try { await api("music?name=" + encodeURIComponent(f.name), { method: "PUT", body: f }); }
+    try { await api("music?name=" + encodeURIComponent(f.name), { method: "PUT", body: f }); done.push(f.name); }
     catch (err) { toast(f.name + ": " + err.message); }
+  }
+  if ($("#upPrio").checked && done.length) {
+    const names = done.map(storedName);     // same cleaning as the server's safeName()
+    try { await prioritize(names); toast("⭐ " + names.length + " şarkı öncelik sırasına eklendi"); } catch (err) { toast(err.message); }
   }
   prog.classList.add("hide"); e.target.value = ""; loadMusic();
 };
@@ -352,8 +375,101 @@ $("#brollFile").onchange = async (e) => {
 };
 $("#saveCues").onclick = async () => { try { await api("cues", { method: "PUT", body: $("#cues").value }); toast("Kaydedildi"); } catch (e) { toast(e.message); } };
 
-async function loadQueue() { $("#queueText").value = await api("queue"); }
-$("#saveQueue").onclick = async () => { await api("queue", { method: "PUT", body: $("#queueText").value }); toast("Kuyruk kaydedildi"); };
+// ---- priority queue: one line per video, "song | start | theme | rings | key=value ..." ----
+let SONGS = [], QUEUE = [];
+const Q_OPTS = {
+  theme: [["", "Rastgele"], ["aurora", "Aurora"], ["gold", "Altın"], ["mono", "Siyah-beyaz"], ["sunset", "Gün batımı"], ["neon", "Neon"], ["ice", "Buz"], ["ember", "Kor"]],
+  rings: [["", "Rastgele"], ["1000", "1000"], ["1500", "1500"], ["2000", "2000"], ["2500", "2500"], ["3000", "3000"]],
+  balls: [["", "Rastgele"], ["single", "Tek top"], ["two-balls", "İki top"], ["growing", "Büyüyen top"]],
+  shape: [["", "Rastgele"], ["circle", "Daire"], ["square", "Kare"], ["pentagon", "Beşgen"], ["hexagon", "Altıgen"], ["octagon", "Sekizgen"]],
+  mode: [["", "Rastgele"], ["classic", "Klasik"], ["heavy", "Ağır"], ["anti-gravity", "Ters yerçekimi"], ["sideways", "Yan yerçekimi"], ["zero-g", "Yerçekimsiz"]],
+  speed: [["", "Rastgele"], ["1.0", "Normal hız"], ["1.18", "Hızlandırılmış"]],
+};
+const Q_LABEL = { theme: "Tema", rings: "Halka sayısı", balls: "Top", shape: "Halka şekli", mode: "Hareket", speed: "Şarkı hızı" };
+const storedName = (n) => n.replace(/[\\/\\\\\\x00-\\x1f<>:"|?*]/g, "_").trim();
+
+function parseQueue(text) {
+  return text.split(/\\r?\\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map((l) => {
+    const p = l.split("|").map((x) => x.trim());
+    const it = { song: p[0] || "", start: p[1] || "", theme: p[2] || "", rings: p[3] || "", balls: "", shape: "", mode: "", seconds: "", speed: "" };
+    p.slice(4).forEach((kv) => { const [k, v] = kv.split("="); if (k && k.trim() in it) it[k.trim()] = (v || "").trim(); });
+    return it;
+  });
+}
+function queueText(items) {
+  return "# Öncelik sırası (panelden düzenlenir)\\n" + items.filter((it) => it.song).map((it) => {
+    const extra = ["balls", "shape", "mode", "seconds", "speed"].filter((k) => it[k]).map((k) => k + "=" + it[k]);
+    return [it.song.replace(/\\|/g, "_"), it.start, it.theme, it.rings, ...extra].join(" | ");
+  }).join("\\n") + "\\n";
+}
+async function readQueue() { return parseQueue(await api("queue")); }
+async function writeQueue(items) { await api("queue", { method: "PUT", body: queueText(items) }); }
+async function prioritize(names) {
+  const items = await readQueue();
+  for (const n of names) if (!items.some((it) => it.song.toLowerCase() === n.toLowerCase())) items.push({ song: n, start: "", theme: "", rings: "", balls: "", shape: "", mode: "", seconds: "", speed: "" });
+  await writeQueue(items);
+  return items.length;
+}
+
+function nextSlot(times) {
+  const now = new Date(Date.now() + 3 * 3600e3), mins = now.getUTCHours() * 60 + now.getUTCMinutes();
+  const sorted = [...times].sort(), later = sorted.find((t) => { const [h, m] = t.split(":").map(Number); return h * 60 + m > mins; });
+  return later ? "bugün " + later : sorted.length ? "yarın " + sorted[0] : "zamanlama yok";
+}
+function selectHtml(key, value) {
+  const opts = Q_OPTS[key].map(([v, l]) => '<option value="' + v + '"' + (v === value ? " selected" : "") + ">" + l + "</option>").join("");
+  return "<label>" + Q_LABEL[key] + '</label><select data-k="' + key + '">' + opts + "</select>";
+}
+function renderQueue() {
+  const known = new Set(SONGS.map((s) => s.toLowerCase()));
+  $("#qList").innerHTML = QUEUE.length ? QUEUE.map((it, i) => {
+    const songs = SONGS.includes(it.song) || !it.song ? SONGS : [it.song, ...SONGS];
+    const songSel = '<select data-k="song">' + (it.song ? "" : '<option value="" selected>— şarkı seç —</option>') +
+      songs.map((s) => '<option' + (s === it.song ? " selected" : "") + ">" + esc(s) + "</option>").join("") + "</select>";
+    const missing = it.song && !known.has(it.song.toLowerCase()) && !SONGS.some((s) => s.toLowerCase().includes(it.song.toLowerCase()))
+      ? '<div class="meta" style="color:#ffb020">⚠️ Bu şarkı listede yok, yüklenene kadar atlanır.</div>' : "";
+    return '<div class="card" data-i="' + i + '" style="background:#0f121c"><b>#' + (i + 1) + (i === 0 ? " · ▶ sıradaki" : "") + "</b>" +
+      "<label>Şarkı</label>" + songSel + missing +
+      '<div class="row"><div><label>Başlangıç (dk:sn)</label><input data-k="start" placeholder="viral kısım" value="' + esc(it.start) + '"></div>' +
+      '<div><label>Süre (sn)</label><input data-k="seconds" type="number" min="20" max="90" placeholder="45-55" value="' + esc(it.seconds) + '"></div></div>' +
+      '<div class="row"><div>' + selectHtml("theme", it.theme) + "</div><div>" + selectHtml("rings", it.rings) + "</div></div>" +
+      '<div class="row"><div>' + selectHtml("balls", it.balls) + "</div><div>" + selectHtml("shape", it.shape) + "</div></div>" +
+      '<div class="row"><div>' + selectHtml("mode", it.mode) + "</div><div>" + selectHtml("speed", it.speed) + "</div></div>" +
+      '<div class="row"><button data-act="up">↑</button><button data-act="down">↓</button><button class="danger" data-act="del">Kaldır</button></div></div>';
+  }).join("") : '<div class="empty">Öncelik sırası boş — bot rastgele şarkıyla devam eder.<br>Müzik sekmesinde ⭐ Öncelik ver\\'e bas.</div>';
+  $("#qList").querySelectorAll("[data-i]").forEach((card) => {
+    const i = Number(card.dataset.i);
+    card.querySelectorAll("[data-k]").forEach((el) => el.onchange = () => { QUEUE[i][el.dataset.k] = el.value.trim(); renderNext(); });
+    card.querySelectorAll("[data-act]").forEach((b) => b.onclick = () => {
+      const j = b.dataset.act === "up" ? i - 1 : i + 1;
+      if (b.dataset.act === "del") QUEUE.splice(i, 1);
+      else if (j >= 0 && j < QUEUE.length) [QUEUE[i], QUEUE[j]] = [QUEUE[j], QUEUE[i]];
+      renderQueue(); renderNext();
+    });
+  });
+}
+function renderNext() {
+  const it = QUEUE.find((q) => q.song);
+  const name = (k) => (Q_OPTS[k].find(([v]) => v === (it && it[k])) || ["", "Rastgele"])[1];
+  $("#nextInfo").innerHTML = it
+    ? "🎵 <b>" + esc(it.song) + "</b><br>Başlangıç: " + (esc(it.start) || "viral kısım") + " · Süre: " + (esc(it.seconds) || "45-55") + " sn<br>" +
+      ["theme", "rings", "balls", "shape", "mode", "speed"].map((k) => Q_LABEL[k] + ": " + name(k)).join(" · ")
+    : "🎲 Öncelik sırası boş: bot rastgele bir şarkı seçecek.";
+}
+async function loadQueue() {
+  const [{ music }, text, sch] = await Promise.all([api("music"), api("queue"), api("schedule").catch(() => ({ times: [] }))]);
+  SONGS = music.map((m) => m.name);
+  QUEUE = parseQueue(text);
+  $("#queueText").value = text;
+  $("#nextTime").textContent = "⏰ " + nextSlot(sch.times || []);
+  renderQueue(); renderNext();
+}
+$("#qAdd").onclick = () => { QUEUE.push({ song: "", start: "", theme: "", rings: "", balls: "", shape: "", mode: "", seconds: "", speed: "" }); renderQueue(); };
+$("#qSave").onclick = async () => {
+  if (QUEUE.some((it) => it.start && !/^\\d+(:\\d{1,2}){0,2}(\\.\\d+)?$/.test(it.start))) return toast("Başlangıç örn. 1:05 gibi olmalı");
+  try { await writeQueue(QUEUE); toast("✅ Öncelik sırası kaydedildi"); loadQueue(); } catch (e) { toast(e.message); }
+};
+$("#saveQueue").onclick = async () => { await api("queue", { method: "PUT", body: $("#queueText").value }); toast("Kuyruk kaydedildi"); loadQueue(); };
 
 async function loadSocial() {
   const s = await api("social");

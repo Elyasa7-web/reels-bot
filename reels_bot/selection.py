@@ -2,13 +2,14 @@
 
 Priority for each video:
   1. command line:  --song "name" --start 1:05
-  2. queue.txt:     first non-comment line  "song name | 1:05 | theme(optional) | rings(optional)"
+  2. queue.txt:     first non-comment line  "song name | 1:05 | theme | rings | balls=two-balls | shape=hexagon
+                    | mode=heavy | seconds=50 | speed=1.18"  (every field after the name is optional)
                     (the line is removed once the video is made)
   3. random song from music/, using its start time from cues.json if present,
      otherwise the loudest part (chorus / drop) is detected automatically.
 """
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import audio
@@ -21,6 +22,25 @@ class Pick:
     theme: str | None = None
     rings: int | None = None
     from_queue_line: str | None = None
+    balls: str | None = None      # single / two-balls / growing
+    shape: str | None = None      # circle / square / pentagon / hexagon / octagon
+    mode: str | None = None       # classic / heavy / anti-gravity / sideways / zero-g
+    seconds: float | None = None  # video length
+    speed: float | None = None    # 1.0 normal, 1.18 sped up
+
+
+EXTRA_KEYS = {"balls", "shape", "mode", "seconds", "speed"}
+
+
+def parse_extras(parts: list[str]) -> dict:
+    """'key=value' fields of a queue line -> Pick keyword arguments (unknown keys ignored)."""
+    out = {}
+    for part in parts:
+        key, _, value = part.partition("=")
+        key, value = key.strip().lower(), value.strip()
+        if key in EXTRA_KEYS and value and value != "rastgele":
+            out[key] = float(value) if key in ("seconds", "speed") else value
+    return out
 
 
 def parse_time(text: str) -> float:
@@ -80,7 +100,7 @@ def next_from_queue(queue: Path, music_dir: Path) -> Pick | None:
         start = parse_time(parts[1]) if len(parts) > 1 and parts[1] else None
         theme = parts[2] if len(parts) > 2 and parts[2] else None
         rings = int(parts[3]) if len(parts) > 3 and parts[3] else None
-        return Pick(track, start, theme, rings, from_queue_line=line)
+        return Pick(track, start, theme, rings, from_queue_line=line, **parse_extras(parts[4:]))
     return None
 
 
@@ -98,7 +118,7 @@ def choose(cfg: dict, root: Path, song: str | None, start: str | None) -> Pick:
         track = find_track(music_dir, song)
         return Pick(track, parse_time(start) if start else cue_for(track, cues))
     queued = next_from_queue(root / "queue.txt", music_dir)
-    if queued:
-        return queued
+    if queued:                    # no start in the queue line: use the song's viral cue
+        return queued if queued.start is not None else replace(queued, start=cue_for(queued.track, cues))
     track = audio.pick_track(music_dir, root / cfg["history_file"], cfg["avoid_repeat_last"])
     return Pick(track, parse_time(start) if start else cue_for(track, cues))

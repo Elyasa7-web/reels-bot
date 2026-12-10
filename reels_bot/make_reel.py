@@ -54,8 +54,8 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     if track.stat().st_size == 0 and os.environ.get("WORKER_URL"):
         import cloud_sync
         cloud_sync.fetch_music(track)             # only the chosen song is downloaded
-    speed = _choose_speed(cfg, opts)
-    seconds = opts.seconds or random.uniform(cfg["duration_min"], cfg["duration_max"])
+    speed = opts.speed if opts.speed is not None else pick.speed or _choose_speed(cfg, opts)
+    seconds = opts.seconds or pick.seconds or random.uniform(cfg["duration_min"], cfg["duration_max"])
     fps, outro = cfg["fps"], cfg["outro_seconds"]
 
     samples = audio.decode(track, speed)
@@ -83,10 +83,10 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     wanted = opts.rings or pick.rings or _round_rings(sum(w.rings for w in windows))
     windows = _scale_windows(windows, wanted)
     offsets = build_offsets(windows, rnd)
-    mode, mode_gravity, ball_r = _game_mode(cfg)
-    shape = opts.shape or stats.weighted_choice(list(cfg.get("ring_shapes", RING_SHAPES)), "shape")
+    mode, mode_gravity, ball_r = _game_mode(cfg, pick.mode)
+    shape = opts.shape or pick.shape or stats.weighted_choice(list(cfg.get("ring_shapes", RING_SHAPES)), "shape")
     sides = RING_SHAPES.get(shape, 0)
-    variant = opts.balls or stats.weighted_choice(list(cfg.get("ball_variants", BALL_VARIANTS)), "balls")
+    variant = opts.balls or pick.balls or stats.weighted_choice(list(cfg.get("ball_variants", BALL_VARIANTS)), "balls")
     n_balls, grow_px = BALL_VARIANTS.get(variant, (1, 0.0))
     if grow_px:
         ball_r = GROW_START_R                      # starts small, grows with every bounce
@@ -206,11 +206,11 @@ GAME_MODES = {                      # name: (gravity x, gravity y)  px/s²
 }
 
 
-def _game_mode(cfg: dict) -> tuple[str, tuple, int]:
+def _game_mode(cfg: dict, forced: str | None = None) -> tuple[str, tuple, int]:
     weights = cfg.get("game_mode_weights", {"classic": 4, "heavy": 2, "anti-gravity": 1, "sideways": 1, "zero-g": 2})
     # weights become repeats in the list; stats skips the modes of the last videos
     pool = [n for n in weights if n in GAME_MODES for _ in range(int(weights[n]))]
-    mode = stats.weighted_choice(pool, "mode")
+    mode = forced if forced in GAME_MODES else stats.weighted_choice(pool, "mode")
     gx, gy = GAME_MODES[mode]
     if mode == "sideways" and random.random() < 0.5:
         gx = -gx
