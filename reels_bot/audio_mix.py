@@ -25,8 +25,12 @@ def apply_reactive_mix(music: np.ndarray, curve: np.ndarray, fps: int, cfg: dict
     n = len(music)
     t_samples = np.arange(n) / MIX_SR * fps
     o = np.interp(t_samples, np.arange(len(curve)), curve).astype(np.float32)[:, None]
-    o = o * o * (3 - 2 * o)  # smoothstep: snappier open, softer close
+    return _crossfade(music, o, cfg)
 
+
+def _crossfade(music: np.ndarray, o: np.ndarray, cfg: dict) -> np.ndarray:
+    """o (n, 1) 0..1: 0 = muffled and quieter, 1 = full bright music."""
+    o = o * o * (3 - 2 * o)  # smoothstep: snappier open, softer close
     lp = butter(4, cfg["muffle_cutoff_hz"], btype="low", fs=MIX_SR, output="sos")
     muffled = sosfiltfilt(lp, music, axis=0).astype(np.float32)
     # a touch of low-mid warmth so the muffled part sounds "behind a wall", not thin
@@ -70,6 +74,13 @@ def hype_curve(music: np.ndarray, range_db: float = 5.0) -> np.ndarray:
     db = 10 * np.log10(np.maximum(power, 1e-10))
     top = float(np.percentile(db, 90))
     return np.clip((db - (top - range_db)) / range_db, 0, 1).astype(np.float32)
+
+
+def apply_chorus_mix(music: np.ndarray, hype: np.ndarray, cfg: dict) -> np.ndarray:
+    """Muffled outside the chorus / drop, opens up loud and clear when it hits
+    (0.25 s), closes again slowly (1.5 s) when the chorus is over."""
+    ride = _smooth_follow(hype, attack=5, release=30)
+    return _crossfade(music, to_samples(ride, len(music))[:, None], cfg)
 
 
 def to_samples(curve: np.ndarray, n: int) -> np.ndarray:

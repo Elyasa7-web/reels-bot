@@ -44,8 +44,8 @@
   ],
   "hashtags": "#satisfying #oddlysatisfying #ballsimulation #ringescape #fyp #viral #reels",
   "reactive_audio": false,
-  "muffle_cutoff_hz": 3200,
-  "muffle_gain_db": -2.5,
+  "muffle_cutoff_hz": 1000,
+  "muffle_gain_db": -6.0,
   "verse_gain_db": 0.0,
   "open_gain_db": 0.0,
   "open_air_boost": 0.0,
@@ -68,5 +68,6 @@
   ],
   "remove_used_songs": true,
   "impact_sounds": false,
-  "impact_gain_db": -20.0
+  "impact_gain_db": -20.0,
+  "chorus_muffle": true
 }

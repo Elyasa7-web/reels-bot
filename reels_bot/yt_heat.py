@@ -61,13 +61,34 @@ def peak_start(heatmap: list[dict], duration: float, clip_s: float) -> float | N
     return float(np.clip(peak - LEAD_S, 0.0, max(0.0, duration - clip_s)))
 
 
-def replay_start(title: str, duration: float, clip_s: float) -> float | None:
-    """Most replayed part of `title` (seconds in the original song) or None."""
+OPEN_FROM, OPEN_FULL = 0.55, 0.75   # replay value where the music starts / is fully open
+BLOCK_S = 0.05                      # same 50 ms blocks as audio_mix.hype_curve
+
+
+def replay(title: str, duration: float, clip_s: float) -> tuple[float | None, list[dict]]:
+    """(start of the most replayed part in the original song or None, raw heatmap)."""
     vid = find_video(title, duration)
     if not vid:
         log.info("youtube heatmap: no matching upload for %r", title)
-        return None
+        return None, []
     info = _yt_dlp([f"https://www.youtube.com/watch?v={vid}"])
-    start = peak_start((info or {}).get("heatmap") or [], duration, clip_s)
+    heat = (info or {}).get("heatmap") or []
+    start = peak_start(heat, duration, clip_s)
     log.info("youtube heatmap: %s → %s", vid, "none" if start is None else f"start {start:.0f}s")
-    return start
+    return start, heat
+
+
+def replay_start(title: str, duration: float, clip_s: float) -> float | None:
+    return replay(title, duration, clip_s)[0]
+
+
+def open_curve(heatmap: list[dict], song_start: float, seconds: float, speed: float) -> np.ndarray | None:
+    """0..1 per 50 ms block of the clip: 1 inside the most replayed part, 0 elsewhere.
+    song_start is in original song time; the clip plays `speed` times faster."""
+    if len(heatmap) < 10:
+        return None
+    mids = np.array([(h["start_time"] + h["end_time"]) / 2 for h in heatmap], float)
+    value = np.array([h["value"] for h in heatmap], float)
+    t = song_start + np.arange(int(seconds / BLOCK_S)) * BLOCK_S * speed
+    v = np.interp(t, mids, value)
+    return np.clip((v - OPEN_FROM) / (OPEN_FULL - OPEN_FROM), 0, 1).astype(np.float32)

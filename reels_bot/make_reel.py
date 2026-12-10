@@ -61,11 +61,12 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
 
     samples = audio.decode(track, speed)
     song_len = len(samples) / audio.SR
-    wanted_start = pick.start
-    if not pick.start_fixed and cfg.get("youtube_heatmap", True):
+    wanted_start, heatmap = pick.start, []
+    if cfg.get("youtube_heatmap", True):
         # YouTube's "most replayed" part beats our own cue / chorus guess
-        heat = yt_heat.replay_start(track.stem, song_len * speed, seconds * speed)
-        wanted_start = heat if heat is not None else wanted_start
+        heat_start, heatmap = yt_heat.replay(track.stem, song_len * speed, seconds * speed)
+        if heat_start is not None and not pick.start_fixed:
+            wanted_start = heat_start
     if wanted_start is None:
         start = audio.best_segment(samples, seconds)
     else:
@@ -115,7 +116,8 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     base = out_dir / f"{stamp}_{theme}"
     mix_wav = base.with_suffix(".wav")
-    _build_soundtrack(cfg, track, start, seconds, speed, states, int(play_s * fps), mix_wav)
+    replay_open = yt_heat.open_curve(heatmap, start * speed, seconds, speed)
+    _build_soundtrack(cfg, track, start, seconds, speed, states, int(play_s * fps), mix_wav, replay_open)
     video = base.with_suffix(".mp4")
     fx = {"bloom_strength": cfg["bloom_strength"] * random.uniform(0.75, 1.25),
           "bloom_radius": cfg["bloom_radius"] * random.uniform(0.8, 1.3),
@@ -231,14 +233,21 @@ def _choose_speed(cfg: dict, opts: argparse.Namespace) -> float:
 
 
 def _build_soundtrack(cfg: dict, track: Path, start: float, seconds: float, speed: float,
-                      states: list, outro_from: int, out: Path) -> None:
+                      states: list, outro_from: int, out: Path,
+                      replay_open: np.ndarray | None = None) -> None:
     """Muffled while the ball is trapped, loud and bright when rings break,
     and the whole mix swells up in the song's viral part (chorus / drop)."""
     fps = cfg["fps"]
     music = audio_mix.load_segment(track, start, seconds, speed, audio.speed_filter)
     hype = audio_mix.hype_curve(music)
     log.info("viral part: %.0f%% of the clip", 100 * float((hype > 0.5).mean()))
-    if cfg["reactive_audio"]:
+    if cfg.get("chorus_muffle", False):
+        # clear in the most replayed part (YouTube), else in the loud chorus; muffled elsewhere
+        has_replay = replay_open is not None and replay_open.max() > 0.5
+        mix = audio_mix.apply_chorus_mix(music, replay_open if has_replay else hype, cfg)
+        log.info("clear part (%s): %.0f%% of the clip", "most replayed" if has_replay else "chorus",
+                 100 * float(((replay_open if has_replay else hype) > 0.5).mean()))
+    elif cfg["reactive_audio"]:
         curve = np.array([s.open for s in states], np.float32)
         mix = audio_mix.apply_reactive_mix(music, curve, fps, cfg)
         log.info("reactive audio: open %.0f%% of the time", 100 * float((curve[:outro_from] > 0.5).mean()))
