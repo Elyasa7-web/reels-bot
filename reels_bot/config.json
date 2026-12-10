@@ -43,10 +43,10 @@
     "this is so satisfying 😮‍💨"
   ],
   "hashtags": "#satisfying #oddlysatisfying #ballsimulation #ringescape #fyp #viral #reels",
-  "reactive_audio": true,
+  "reactive_audio": false,
   "muffle_cutoff_hz": 3200,
   "muffle_gain_db": -2.5,
-  "verse_gain_db": -1.5,
+  "verse_gain_db": 0.0,
   "open_gain_db": 0.0,
   "open_air_boost": 0.0,
   "loudness_db": -13.0,

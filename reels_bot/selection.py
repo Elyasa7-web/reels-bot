@@ -27,6 +27,7 @@ class Pick:
     mode: str | None = None       # classic / heavy / anti-gravity / sideways / zero-g
     seconds: float | None = None  # video length
     speed: float | None = None    # 1.0 normal, 1.18 sped up
+    start_fixed: bool = False     # start typed by the user: never replaced by YouTube data
 
 
 EXTRA_KEYS = {"balls", "shape", "mode", "seconds", "speed"}
@@ -100,7 +101,8 @@ def next_from_queue(queue: Path, music_dir: Path) -> Pick | None:
         start = parse_time(parts[1]) if len(parts) > 1 and parts[1] else None
         theme = parts[2] if len(parts) > 2 and parts[2] else None
         rings = int(parts[3]) if len(parts) > 3 and parts[3] else None
-        return Pick(track, start, theme, rings, from_queue_line=line, **parse_extras(parts[4:]))
+        return Pick(track, start, theme, rings, from_queue_line=line, start_fixed=start is not None,
+                    **parse_extras(parts[4:]))
     return None
 
 
@@ -116,7 +118,7 @@ def choose(cfg: dict, root: Path, song: str | None, start: str | None) -> Pick:
     cues = load_cues(music_dir / "cues.json")
     if song:
         track = find_track(music_dir, song)
-        return Pick(track, parse_time(start) if start else cue_for(track, cues))
+        return Pick(track, parse_time(start) if start else cue_for(track, cues), start_fixed=bool(start))
     queued = next_from_queue(root / "queue.txt", music_dir)
     if queued:                    # no start in the queue line: use the song's viral cue
         return queued if queued.start is not None else replace(queued, start=cue_for(queued.track, cues))

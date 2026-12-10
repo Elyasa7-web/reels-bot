@@ -28,6 +28,7 @@ import stats
 import footage
 import numpy as np
 import selection
+import yt_heat
 import render
 from sim import Scene, Window, build_offsets, plan_windows, simulate
 
@@ -60,12 +61,17 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
 
     samples = audio.decode(track, speed)
     song_len = len(samples) / audio.SR
-    if pick.start is None:
+    wanted_start = pick.start
+    if not pick.start_fixed and cfg.get("youtube_heatmap", True):
+        # YouTube's "most replayed" part beats our own cue / chorus guess
+        heat = yt_heat.replay_start(track.stem, song_len * speed, seconds * speed)
+        wanted_start = heat if heat is not None else wanted_start
+    if wanted_start is None:
         start = audio.best_segment(samples, seconds)
     else:
-        start = pick.start / speed          # user time is in the original song
+        start = wanted_start / speed        # user time is in the original song
         if start >= song_len - 5:
-            raise SystemExit(f"Başlangıç ({pick.start:.0f}s) şarkının sonuna çok yakın ({song_len * speed:.0f}s).")
+            raise SystemExit(f"Başlangıç ({wanted_start:.0f}s) şarkının sonuna çok yakın ({song_len * speed:.0f}s).")
     seconds = min(seconds, song_len - start)
     play_s = seconds - outro
     n_frames = int(play_s * fps) + int(outro * fps)
