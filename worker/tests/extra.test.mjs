@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fillReply, looksLikeRequest, matchSong, parseInstagram, parseYouTube, requestsBotApi, requestsPanelApi } from "../src/requests.js";
 import { buildPerformance, slotOf, stampDate, youtubeWarning } from "../src/performance.js";
-import { parseRange } from "../src/preview.js";
+import { parseRange, previewPending } from "../src/preview.js";
 import { PANEL_HTML } from "../src/panel.js";
 
 const SONGS = ["Red Hot Chili Peppers - Dani California.mp3", "Massive Attack - Angel.mp3", "Shucks.mp3"];
@@ -101,4 +101,15 @@ test("the panel script parses and every tab has a section", () => {
   const script = PANEL_HTML.match(/<script>([\s\S]*)<\/script>/)[1];
   new Function(script);
   for (const [, tab] of PANEL_HTML.matchAll(/data-tab="(\w+)"/g)) assert.ok(PANEL_HTML.includes(`<section id="${tab}"`), tab);
+});
+
+test("a finished preview stays pending until its own clip is visible", () => {
+  const run = { status: "completed", conclusion: "success", created_at: "2026-12-12T09:19:36Z", updated_at: "2026-12-12T09:21:10Z" };
+  const now = Date.parse("2026-12-12T09:21:20Z");
+  assert.equal(previewPending(null, run, now), true);
+  assert.equal(previewPending({ id: "2026-12-12_080000" }, run, now), true);
+  assert.equal(previewPending({ id: "2026-12-12_092015" }, run, now), false);
+  assert.equal(previewPending(null, run, now + 600e3), false);
+  assert.equal(previewPending(null, { ...run, conclusion: "failure" }, now), false);
+  assert.equal(previewPending(null, { ...run, status: "queued" }, now), true);
 });

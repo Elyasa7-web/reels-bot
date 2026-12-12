@@ -147,15 +147,14 @@ async function loadPerf() {
 
 // ---- preview ----
 let PREVIEW = null, pvTimer = null;
-const pvBusy = (run) => Boolean(run && run.status !== "completed");
 async function loadPreview() {
   clearTimeout(pvTimer);
-  const { meta, run } = await api("preview");
+  const { meta, run, pending } = await api("preview");
   const failed = run && run.status === "completed" && run.conclusion === "failure";
-  $("#pvState").textContent = pvBusy(run) ? "⏳ hazırlanıyor" : failed ? "❌ son deneme başarısız" : meta ? "✅ hazır" : "henüz yok";
-  $("#pvMake").disabled = pvBusy(run);
+  $("#pvState").textContent = pending ? "⏳ hazırlanıyor" : failed ? "❌ son deneme başarısız" : meta ? "✅ hazır" : "henüz yok";
+  $("#pvMake").disabled = pending;
   if (meta && (!PREVIEW || PREVIEW.id !== meta.id)) renderPreview(meta);
-  if (pvBusy(run)) pvTimer = setTimeout(() => { if (!$("#queue").classList.contains("hide")) loadPreview().catch(() => {}); }, 15000);
+  if (pending) pvTimer = setTimeout(() => { if (!$("#queue").classList.contains("hide")) loadPreview().catch(() => {}); }, 15000);
 }
 function renderPreview(meta) {
   PREVIEW = meta;

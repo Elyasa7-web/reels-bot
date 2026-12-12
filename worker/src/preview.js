@@ -1,6 +1,7 @@
 // 10-second preview of the next video. It runs in its own workflow (preview.yml), so it
 // never waits in, or pushes a daily run out of, the production queue.
 const KEEP_S = 7 * 86400;
+const KV_LAG_MS = 3 * 60e3;
 const MAX_BYTES = 20 * 1024 * 1024;
 const WORKFLOW = "preview.yml";
 const ID = /^\d{4}-\d\d-\d\d_\d{6}$/;
@@ -15,6 +16,16 @@ export function parseRange(header, size) {
   const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
   const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
   return start <= end && start < size ? [start, end] : null;
+}
+
+/** Is a newer preview still on its way? KV can show a fresh write up to a minute late,
+ *  so a run that just succeeded counts as busy until its own clip is visible. */
+export function previewPending(meta, run, now = Date.now()) {
+  if (!run) return false;
+  if (run.status !== "completed") return true;
+  if (run.conclusion !== "success" || now - Date.parse(run.updated_at) > KV_LAG_MS) return false;
+  const started = run.created_at.slice(0, 19).replace("T", "_").replace(/:/g, "");
+  return !meta || meta.id < started;
 }
 
 async function serveVideo(request, env, id) {
@@ -34,7 +45,7 @@ export async function previewPanelApi(path, request, env, url, github) {
       env.KV.get("preview:meta", "json"), github(env, `/actions/workflows/${WORKFLOW}/runs?per_page=1`),
     ]);
     const run = res.ok ? (await res.json()).workflow_runs?.[0] : null;
-    return json({ meta, run: run && { status: run.status, conclusion: run.conclusion, created: run.created_at, url: run.html_url } });
+    return json({ meta, pending: previewPending(meta, run), run: run && { status: run.status, conclusion: run.conclusion, created: run.created_at, url: run.html_url } });
   }
   if (path === "preview" && request.method === "POST") {
     const b = await request.json().catch(() => ({}));
