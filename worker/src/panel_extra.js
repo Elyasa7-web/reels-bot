@@ -28,7 +28,7 @@ export const EXTRA_SECTIONS = String.raw`
   <section id="requests" class="hide">
     <div class="card">
       <b>📥 Şarkı istekleri</b>
-      <div class="meta">Videolarının altındaki cevaplanmamış yorumlar. Şarkıyı seçip onayla: öncelik sırasına girer, video çıkınca yazdığın cevap yoruma <b>otomatik ve herkese açık</b> gönderilir. <code>{part}</code> yerine Part numarası yazılır.</div>
+      <div class="meta">Videolarının altındaki cevaplanmamış yorumlar. Şarkıyı seçip <b>Onayla ve cevapla</b>'ya bas: şarkı öncelik sırasına girer, cevap yoruma <b>hemen ve herkese açık</b> yazılır. <code>{part}</code> yerine videonun Part numarası gelir. Cevapladıktan sonra o şarkının sırasını değiştirme, Part numarası tutmaz.</div>
       <div id="reqErr" class="meta warn"></div>
       <div class="row"><button id="reqReload">🔄 Yenile</button></div>
     </div>
@@ -40,17 +40,25 @@ export const EXTRA_SECTIONS = String.raw`
 
 export const EXTRA_JS = String.raw`
 // ---- request inbox ----
-const REPLY_DEFAULT = "Your song is out now 🔥 {part} is live on our page. Thanks for the request!";
+const REPLY_DEFAULT = "Your song is on the list 🔥 It will be out in {part}. Thanks for the request!";
 const sendJson = (path, body) => api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 const PLATFORM = { youtube: "▶️ YouTube", instagram: "📸 Instagram" };
 const reqHead = (c) => "<b>" + esc(c.user || "bilinmeyen") + '</b> <span class="pill">' + PLATFORM[c.platform] + '</span><div class="quote">' + esc(c.text) + "</div>";
-let REQ = { comments: [], open: [] };
+let REQ = { comments: [], open: [], lastPart: 0 };
+const isUploaded = (q) => SONGS.some((s) => s.toLowerCase().includes(q.toLowerCase().replace(/\.\w{2,4}$/, "")));
+// Part number of a song = last posted Part + its place in the queue (a song not in it yet goes last;
+// songs that are not uploaded are skipped by the bot, so they take no number).
+function partOf(song, items) {
+  const ready = items.filter((it) => isUploaded(it.song));
+  const at = ready.findIndex((it) => it.song.toLowerCase() === song.toLowerCase());
+  return REQ.lastPart + (at < 0 ? ready.length : at) + 1;
+}
 
 async function loadRequests() {
   $("#reqList").innerHTML = '<div class="empty">Yorumlar okunuyor…</div>';
-  const [data, { music }] = await Promise.all([api("requests"), api("music")]);
+  const [data, { music }, queue] = await Promise.all([api("requests"), api("music"), readQueue()]);
   SONGS = music.map((m) => m.name);
-  REQ = data;
+  REQ = data; QUEUE = queue;
   renderRequests();
 }
 function showReqCount() {
@@ -62,16 +70,16 @@ function renderRequests() {
   const errs = Object.entries(REQ.errors || {}).filter(([, e]) => e).map(([p, e]) => PLATFORM[p] + " yorumları okunamadı: " + e);
   $("#reqErr").textContent = errs.length ? "⚠️ " + errs.join(" · ") : "";
   $("#reqOpen").innerHTML = REQ.open.map((c, i) => '<div class="card" data-o="' + i + '">' + reqHead(c) +
-    '<div class="meta">🎵 ' + esc(c.song) + "<br>💬 " + esc(c.reply) + "</div>" +
-    (c.status === "failed" ? '<div class="meta warn">⚠️ Cevap gönderilemedi: ' + esc(c.error) + "</div>" : '<div class="meta">⏳ Video çıkınca cevaplanacak</div>') +
-    '<div class="row">' + (c.status === "failed" ? '<button class="primary" data-a="retry">Cevabı tekrar gönder</button>' : "") +
+    '<div class="meta">🎵 ' + esc(c.song) + "<br>💬 " + esc(c.reply.replace(/\{part\}/gi, "Part " + c.part)) + "</div>" +
+    '<div class="meta warn">⚠️ Şarkı sırada ama cevap gönderilemedi: ' + esc(c.error) + "</div>" +
+    '<div class="row"><button class="primary" data-a="retry">Cevabı tekrar gönder</button>' +
     '<button class="danger" data-a="cancel">Vazgeç</button></div></div>').join("");
   const options = SONGS.map((s) => "<option>" + esc(s) + "</option>").join("");
   const card = (c, i) => '<div class="card" data-c="' + i + '">' + reqHead(c) +
     '<label>Şarkı</label><select data-f="song"><option value="">— şarkı seç —</option>' + options + "</select>" +
     '<div class="meta">Listede yoksa önce Müzik sekmesinden yükle, sonra Yenile\'ye bas.</div>' +
-    '<label>Video çıkınca yazılacak cevap</label><input data-f="reply" maxlength="500" value="' + esc(REPLY_DEFAULT) + '">' +
-    '<div class="row"><button class="primary" data-a="approve">✅ Onayla</button><button data-a="skip">Geç</button></div></div>';
+    '<label>Yoruma yazılacak cevap</label><input data-f="reply" maxlength="500" value="' + esc(REPLY_DEFAULT) + '"><div class="meta" data-f="final"></div>' +
+    '<div class="row"><button class="primary" data-a="approve">✅ Onayla ve cevapla</button><button data-a="skip">Geç</button></div></div>';
   const split = [[true, "🎵 İstek gibi görünenler"], [false, "Diğer yorumlar"]].map(([likely, title]) => {
     const cards = REQ.comments.map((c, i) => c.likely === likely ? card(c, i) : "").join("");
     return cards ? (likely ? "<b>" + title + "</b>" + cards : "<details><summary class=\"meta\">" + title + "</summary>" + cards + "</details>") : "";
@@ -79,8 +87,11 @@ function renderRequests() {
   $("#reqList").innerHTML = split || '<div class="empty">Cevaplanmamış yorum yok.</div>';
   $("#reqList").querySelectorAll("[data-c]").forEach((el) => {
     const c = REQ.comments[Number(el.dataset.c)], song = el.querySelector("[data-f=song]");
+    const reply = el.querySelector("[data-f=reply]"), final = el.querySelector("[data-f=final]");
     if (c.song) song.value = c.song;                       // the server's best guess
-    el.querySelectorAll("[data-a]").forEach((b) => b.onclick = () => decide(c, b, song.value, el.querySelector("[data-f=reply]").value.trim()));
+    const show = () => { final.textContent = song.value ? "Yazılacak: " + reply.value.replace(/\{part\}/gi, "Part " + partOf(song.value, QUEUE)) : "Şarkıyı seçince Part numarası burada görünür."; };
+    song.onchange = show; reply.oninput = show; show();
+    el.querySelectorAll("[data-a]").forEach((b) => b.onclick = () => decide(c, b, song.value, reply.value.trim()));
   });
   $("#reqOpen").querySelectorAll("[data-o]").forEach((el) => el.querySelectorAll("[data-a]").forEach((b) => b.onclick = async () => {
     const c = REQ.open[Number(el.dataset.o)];
@@ -96,15 +107,28 @@ async function decide(c, btn, song, reply) {
   if (approve && !reply) return toast("Cevap boş olamaz");
   btn.disabled = true;
   try {
-    await sendJson("requests", { action: btn.dataset.a, platform: c.platform, id: c.id, user: c.user, text: c.text, song, reply });
-    if (approve) toast("⭐ Öncelik sırasında #" + await queuePlace(song));
-    REQ = { ...REQ, comments: REQ.comments.filter((x) => x !== c), open: approve ? [...REQ.open, { ...c, song, reply, status: "waiting" }] : REQ.open };
+    const who = { action: btn.dataset.a, platform: c.platform, id: c.id, user: c.user, text: c.text };
+    if (!approve) await sendJson("requests", who);
+    else if (!(await approveRequest(who, song, reply))) return;
+    REQ = { ...REQ, comments: REQ.comments.filter((x) => x !== c) };
     renderRequests();
   } catch (e) { btn.disabled = false; toast(e.message); }
 }
-async function queuePlace(song) {
+// Queue first, then the public reply. A video may have been posted since this page was
+// opened, so the numbers are read again and a changed Part is shown before anything is sent.
+async function approveRequest(who, song, reply) {
+  const shown = partOf(song, QUEUE);
+  const [fresh, queue] = await Promise.all([api("requests"), readQueue()]);
+  REQ = fresh; QUEUE = queue;
+  const part = partOf(song, queue);
+  if (part !== shown) { renderRequests(); toast("Sıra değişmiş: yeni numara Part " + part + ". Kontrol edip tekrar bas."); return false; }
   await prioritize([song]);
-  return (await readQueue()).findIndex((it) => it.song.toLowerCase() === song.toLowerCase()) + 1 || "son";
+  const res = await sendJson("requests", { ...who, song, reply, part });
+  if (res.ok) toast("✅ Cevap yazıldı: Part " + part);
+  else { REQ = { ...REQ, open: [...REQ.open, { ...who, song, reply, part, error: res.error }] }; toast("Şarkı sırada ama cevap gönderilemedi"); }
+  QUEUE = queue.some((it) => it.song.toLowerCase() === song.toLowerCase()) ? queue : [...queue, { song }];
+  REQ = { ...REQ, comments: REQ.comments.filter((x) => x.id !== who.id) };
+  return true;
 }
 $("#reqReload").onclick = () => loadRequests().catch((e) => toast(e.message));
 

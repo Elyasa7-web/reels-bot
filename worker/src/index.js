@@ -8,7 +8,7 @@
 import { PANEL_HTML } from "./panel.js";
 import { refreshInstagram, socialBotApi, socialPanelApi } from "./social.js";
 import { legalPages } from "./legal.js";
-import { requestsBotApi, requestsPanelApi } from "./requests.js";
+import { requestsPanelApi } from "./requests.js";
 import { performanceApi } from "./performance.js";
 import { previewBotApi, previewPanelApi } from "./preview.js";
 
@@ -276,7 +276,7 @@ async function botApi(request, env, url) {
   }
   const social = await socialBotApi(action, request, env);
   if (social) return social;
-  const extra = (await requestsBotApi(action, request, env)) || (await previewBotApi(action, request, env, url));
+  const extra = await previewBotApi(action, request, env, url);
   if (extra) return extra;
   return json({ error: "unknown action" }, 404);
 }

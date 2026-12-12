@@ -32,10 +32,6 @@ def _load(path: Path) -> list[dict]:
     return json.loads(path.read_text("utf-8")) if path.exists() else []
 
 
-def load_history() -> list[dict]:
-    return _load(HISTORY)
-
-
 def _save(path: Path, items: list[dict]) -> None:
     path.write_text(json.dumps(items, ensure_ascii=False, indent=1), "utf-8")
 

@@ -1,7 +1,7 @@
 // run from worker/:  node --test "tests/*.mjs"
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fillReply, looksLikeRequest, matchSong, parseInstagram, parseYouTube, requestsBotApi, requestsPanelApi } from "../src/requests.js";
+import { fillReply, lastPart, looksLikeRequest, matchSong, parseInstagram, parseYouTube, requestsPanelApi } from "../src/requests.js";
 import { buildPerformance, slotOf, stampDate, youtubeWarning } from "../src/performance.js";
 import { parseRange, previewPending } from "../src/preview.js";
 import { PANEL_HTML } from "../src/panel.js";
@@ -45,22 +45,35 @@ function fakeEnv(seed = {}) {
 }
 const post = (body) => new Request("https://x/", { method: "POST", body: JSON.stringify(body) });
 
-test("approved request is answered once, only after its own song is posted", async () => {
+test("approving answers the comment right away, once, with the Part number", async () => {
   const env = fakeEnv({ "auth:yt": JSON.stringify({ refresh: "r", clientId: "c", clientSecret: "s" }) });
   const calls = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => { calls.push([String(url), init]); return Response.json({ access_token: "t", id: "1" }); };
+  const body = { action: "approve", platform: "youtube", id: "UgzABCDEFGHIJ", song: "Shucks.mp3", reply: "out in {part}" };
   try {
-    const ok = await requestsPanelApi("requests", post({ action: "approve", platform: "youtube", id: "UgzABCDEFGHIJ", song: "Shucks.mp3", reply: "{part} out" }), env);
-    assert.equal(ok.status, 200);
-    const run = async (track) => (await (await requestsBotApi("requests-answer", post({ track, part: 20, platforms: ["youtube"] }), env)).json()).results;
-    assert.deepEqual(await run("Other.mp3"), []);
+    assert.equal((await requestsPanelApi("requests", post(body), env)).status, 400);      // no Part: nothing is sent
     assert.equal(calls.length, 0);
-    assert.equal((await run("Shucks.mp3"))[0].status, "done");
+    assert.deepEqual(await (await requestsPanelApi("requests", post({ ...body, part: 31 }), env)).json(), { ok: true, status: "done" });
+    assert.equal((await requestsPanelApi("requests", post({ ...body, part: 31 }), env)).status, 409);
     const sent = calls.filter(([u]) => u.includes("/comments?"));
-    assert.deepEqual(JSON.parse(sent[0][1].body).snippet, { parentId: "UgzABCDEFGHIJ", textOriginal: "Part 20 out" });
-    assert.deepEqual(await run("Shucks.mp3"), []);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0][1].body).snippet, { parentId: "UgzABCDEFGHIJ", textOriginal: "out in Part 31" });
   } finally { globalThis.fetch = realFetch; }
+});
+
+test("last posted part ignores test videos", () => {
+  assert.equal(lastPart([{ episode: 19 }, { episode: 20 }, { episode: null }, {}]), 20);
+  assert.equal(lastPart(null), 0);
+});
+
+test("a song's Part is the last one plus its place among uploaded songs", () => {
+  const js = PANEL_HTML.match(/const isUploaded[\s\S]*?\n}\n/)[0];
+  const partOf = new Function("SONGS", "REQ", js + "return partOf;")(["A.mp3", "B.mp3", "C.mp3"], { lastPart: 20 });
+  const queue = [{ song: "A.mp3" }, { song: "missing.mp3" }, { song: "B.mp3" }];
+  assert.equal(partOf("A.mp3", queue), 21);
+  assert.equal(partOf("B.mp3", queue), 22);
+  assert.equal(partOf("C.mp3", queue), 23);
 });
 
 test("bad input is refused", async () => {

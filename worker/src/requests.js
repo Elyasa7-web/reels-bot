@@ -1,6 +1,6 @@
 // Song-request inbox: reads the comments under our own videos, lets the owner tie a
-// comment to a song in the panel, and answers the commenter once that song is posted.
-// A reply is only ever sent for a request the owner approved in the panel, with the
+// comment to a song in the panel, and tells the commenter in which Part it will come.
+// A reply is only ever sent when the owner presses approve in the panel, with the
 // text shown there. Each decision has its own KV key (req:<platform>:<comment id>) so
 // the panel and GitHub Actions never overwrite each other.
 import { IG_GRAPH, ytAccessToken } from "./social.js";
@@ -61,7 +61,10 @@ export function parseInstagram(data, username) {
 }
 
 export const fillReply = (template, part) =>
-  String(template).replace(/\{part\}/gi, part ? `Part ${part}` : "the new video").slice(0, REPLY_MAX);
+  String(template).replace(/\{part\}/gi, `Part ${part}`).slice(0, REPLY_MAX);
+
+/** Number of the last posted video of the series (the next one is +1). */
+export const lastPart = (history) => Math.max(0, ...(history || []).map((h) => Number(h.episode) || 0));
 
 // ------------------------------------------------------------------ reading comments
 async function youtubeComments(env) {
@@ -112,15 +115,16 @@ async function storedKeys(env) {
 }
 
 async function openRequests(env, keys) {
-  const open = keys.filter((k) => k.metadata?.status === "waiting" || k.metadata?.status === "failed");
+  const open = keys.filter((k) => k.metadata?.status === "failed");
   return (await Promise.all(open.map((k) => env.KV.get(k.name, "json")))).filter(Boolean);
 }
 
 async function inbox(env, songs) {
-  const [yt, ig, keys] = await Promise.all([
+  const [yt, ig, keys, history] = await Promise.all([
     youtubeComments(env),
     instagramComments(env).catch((e) => ({ comments: [], error: e.message })),
     storedKeys(env),
+    env.KV.get("state:history.json", "json"),
   ]);
   const decided = new Set(keys.map((k) => k.name));
   const comments = [...yt.comments, ...ig.comments]
@@ -128,7 +132,7 @@ async function inbox(env, songs) {
     .map((c) => ({ ...c, song: matchSong(c.text, songs) }))
     .map((c) => ({ ...c, likely: Boolean(c.song) || looksLikeRequest(c.text) }))
     .sort((a, b) => Number(b.likely) - Number(a.likely) || String(b.at).localeCompare(String(a.at)));
-  return { comments, open: await openRequests(env, keys), errors: { youtube: yt.error, instagram: ig.error } };
+  return { comments, lastPart: lastPart(history), open: await openRequests(env, keys), errors: { youtube: yt.error, instagram: ig.error } };
 }
 
 // ------------------------------------------------------------------ answering
@@ -157,21 +161,6 @@ async function answer(env, rec, part) {
   return next;
 }
 
-/** GitHub Actions: `track` was just posted as "Part N" on `platforms`. */
-async function answerForTrack(env, { track, part, platforms }) {
-  const open = await openRequests(env, await storedKeys(env));
-  const mine = open.filter((r) => r.status === "waiting" && r.song.toLowerCase() === String(track || "").toLowerCase());
-  const results = [];
-  for (const rec of mine) {
-    const posted = (platforms || []).includes(rec.platform);
-    const next = posted ? await answer(env, rec, part)
-      : { ...rec, part, status: "failed", error: "video bu platformda paylaşılamadı" };
-    if (!posted) await save(env, next);
-    results.push({ platform: rec.platform, status: next.status, error: next.error });
-  }
-  return results;
-}
-
 // ------------------------------------------------------------------ routes
 export async function requestsPanelApi(path, request, env, songNames) {
   if (path === "requests" && request.method === "GET") return json(await inbox(env, await songNames()));
@@ -188,11 +177,13 @@ export async function requestsPanelApi(path, request, env, songNames) {
     return json({ ok: true });
   }
   if (b.action === "approve") {
-    const song = String(b.song || "").trim(), reply = String(b.reply || "").trim();
+    const part = Number(b.part), song = String(b.song || "").trim(), reply = String(b.reply || "").trim();
     if (!song || song.length > 200) return json({ error: "Şarkı seç" }, 400);
     if (!reply || reply.length > REPLY_MAX) return json({ error: `Cevap 1-${REPLY_MAX} karakter olmalı` }, 400);
-    await save(env, { ...base, song, reply, status: "waiting" });
-    return json({ ok: true });
+    if (!Number.isInteger(part) || part < 1 || part > 99999) return json({ error: "Part numarası hesaplanamadı" }, 400);
+    if ((await env.KV.get(keyOf(base), "json"))?.status === "done") return json({ error: "Bu yorum zaten cevaplandı" }, 409);
+    const next = await answer(env, { ...base, song, reply }, part);       // failed ones stay listed with "retry"
+    return json({ ok: !next.error, error: next.error, status: next.status });
   }
   if (b.action === "retry") {
     const rec = await env.KV.get(keyOf(base), "json");
@@ -201,9 +192,4 @@ export async function requestsPanelApi(path, request, env, songNames) {
     return next.error ? json({ error: next.error }, 502) : json({ ok: true });
   }
   return json({ error: "action?" }, 400);
-}
-
-export async function requestsBotApi(action, request, env) {
-  if (action !== "requests-answer" || request.method !== "POST") return null;
-  return json({ results: await answerForTrack(env, await request.json()) });
 }
