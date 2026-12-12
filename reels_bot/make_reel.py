@@ -41,6 +41,10 @@ ROOT = Path(__file__).resolve().parent
 log = logging.getLogger("reels_bot")
 
 
+PREVIEW_SECONDS = 10
+PREVIEW_CFG = {"frame_step": 2, "out_height": 854, "crf": 26}   # 480x854, 30 fps: small and quick
+
+
 def load_config() -> dict:
     return json.loads((ROOT / "config.json").read_text("utf-8"))
 
@@ -123,7 +127,7 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
           "bloom_radius": cfg["bloom_radius"] * random.uniform(0.8, 1.3),
           "fps": fps, "footage_strength": cfg.get("footage_strength", 0.9)}
     foot_file = base.with_suffix(".footage.npy")
-    episode = _next_episode(history) if opts.remove_song else None   # daily series number
+    episode = _next_episode(history) if opts.remove_song or opts.preview else None   # daily series number
     fx["episode"] = episode
     fx["hook"] = stats.weighted_choice(cfg.get("hook_overlays") or [""], "hook")
     fx["theme2"] = random.choice([t for t in render.THEMES if t != theme])    # drop colour shift
@@ -144,13 +148,21 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     fin = windows[-1]
     thumb_idx = _cover_frame(states, fin, fps)
     cover_ms = int(thumb_idx * 1000 / fps)
+    out_cfg = {**cfg, **PREVIEW_CFG} if opts.preview else cfg
+    shown = states[:PREVIEW_SECONDS * fps] if opts.preview else states
     try:
-        _encode(cfg, scene, theme, feats, fx, states, mix_wav, video, base.with_suffix(".jpg"), thumb_idx)
+        _encode(out_cfg, scene, theme, feats, fx, shown, mix_wav, video, base.with_suffix(".jpg"), thumb_idx)
     finally:
         mix_wav.unlink(missing_ok=True)
         foot_file.unlink(missing_ok=True)
         for f in footage.list_clips(auto_dir):
             f.unlink(missing_ok=True)
+
+    if opts.preview:              # nothing is used up: queue, song list and history stay as they are
+        settings = {"song": track.name, "start": _clock(start * speed), "theme": theme, "rings": str(scene.rings),
+                    "balls": variant, "shape": shape, "mode": mode, "seconds": str(round(seconds)), "speed": str(speed)}
+        _share_preview(video, {"id": stamp, "part": episode, "settings": settings})
+        return video
 
     if pick.from_queue_line:
         selection.consume_queue_line(ROOT / "queue.txt", pick.from_queue_line)
@@ -167,6 +179,22 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
                               "episode": episode, "seconds": round(seconds, 1),
                               "story": story["id"]})
     return video
+
+
+def _clock(seconds: float) -> str:
+    """65.0 -> '1:05', 65.4 -> '1:05.4' (the queue's start format)."""
+    tenths = round(seconds * 10)
+    minutes, rest = divmod(tenths, 600)
+    text = f"{minutes}:{rest // 10:02d}"
+    return f"{text}.{rest % 10}" if rest % 10 else text
+
+
+def _share_preview(video: Path, meta: dict) -> None:
+    """Hand the preview and the exact settings it used to the panel."""
+    log.info("preview: %s", meta)
+    if os.environ.get("WORKER_URL"):
+        import cloud_sync
+        cloud_sync.push_preview(video, meta)
 
 
 COVER_AFTER_BREAKOUT_S = 0.4   # flash + shake are over, shockwave and speed lines at full
@@ -264,10 +292,12 @@ def _build_soundtrack(cfg: dict, track: Path, start: float, seconds: float, spee
 def _encode(cfg: dict, scene: Scene, theme: str, feats: dict, fx: dict, states: list,
             audio_file: Path, video: Path, thumb: Path, thumb_idx: int) -> None:
     w, h, fps = cfg["width"], cfg["height"], cfg["fps"]
+    step = cfg.get("frame_step", 1)                              # previews draw every 2nd frame
+    size = f"scale=-2:{cfg['out_height']}:" if cfg.get("out_height") else "scale="
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
-           "-s", f"{w}x{h}", "-r", str(fps), "-i", "-", "-i", str(audio_file),
+           "-s", f"{w}x{h}", "-r", str(fps // step), "-i", "-", "-i", str(audio_file),
            # BT.709 conversion + tags: without them platforms guess BT.601 and colours look washed out
-           "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,"
+           "-vf", f"{size}out_color_matrix=bt709:out_range=tv,format=yuv420p,"
                   "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv",
            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
            "-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-level:v", "4.2",
@@ -290,26 +320,27 @@ def _encode(cfg: dict, scene: Scene, theme: str, feats: dict, fx: dict, states: 
 def _render_into(ff: subprocess.Popen, cfg: dict, scene: Scene, theme: str, feats: dict, fx: dict,
                  states: list, thumb: Path, thumb_idx: int, workers: int) -> None:
     w, h, fps = cfg["width"], cfg["height"], cfg["fps"]
-    t0 = time.time()
+    t0, step = time.time(), cfg.get("frame_step", 1)
     thumb_idx = min(max(0, thumb_idx), len(states) - 1)
     # backpressure: imap would render ahead without limit while ffmpeg is the slower side,
     # piling up 6 MB frames until RAM runs out on long videos — cap the frames in flight
     in_flight = threading.BoundedSemaphore(workers * MAX_AHEAD_PER_WORKER)
 
     def jobs():
-        for job in enumerate(states):
+        for idx in range(0, len(states), step):
             in_flight.acquire()
-            yield job
+            yield idx, states[idx]
 
     with Pool(workers, initializer=render.init_worker,
               initargs=(w, h, scene, theme, feats, fx)) as pool:
-        for i, frame in enumerate(pool.imap(render.render_frame, jobs(), chunksize=2)):
+        for n, frame in enumerate(pool.imap(render.render_frame, jobs(), chunksize=2)):
+            i = n * step
             in_flight.release()
             try:
                 ff.stdin.write(frame)
             except BrokenPipeError as exc:
                 raise RuntimeError(f"ffmpeg stopped early at frame {i}") from exc
-            if i == thumb_idx:
+            if i <= thumb_idx < i + step:
                 render.save_thumbnail(frame, w, h, thumb)
             if i % (fps * 5) == 0:
                 log.info("frame %d/%d (%.0fs)", i, len(states), time.time() - t0)
@@ -369,7 +400,11 @@ def main() -> None:
                     help="halkalarda arka plan görüntüsü (B-roll) göster; varsayılan kapalı")
     ap.add_argument("--remove-song", action="store_true",
                     help="kullanılan şarkıyı listeden sil (sadece günlük otomatik üretim)")
+    ap.add_argument("--preview", action="store_true",
+                    help="sıradaki videonun ilk 10 saniyesi, küçük boy; kuyruk / liste / geçmiş değişmez")
     args = ap.parse_args()
+    if args.preview and (args.remove_song or args.count != 1):
+        ap.error("--preview tek başına kullanılır")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s",
                         handlers=[logging.StreamHandler(sys.stdout),
                                   logging.FileHandler(ROOT / "bot.log", encoding="utf-8")])

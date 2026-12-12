@@ -1,4 +1,6 @@
 // Mobile-first control panel served at "/".
+import { EXTRA_CSS, EXTRA_JS, EXTRA_SECTIONS, EXTRA_TABS, PREVIEW_CARD } from "./panel_extra.js";
+
 export const PANEL_HTML = /* html */ `<!doctype html>
 <html lang="tr"><head>
 <meta charset="utf-8">
@@ -30,6 +32,7 @@ label{display:block;color:var(--mute);font-size:13px;margin:10px 0 4px}
 .hide{display:none}.pill{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line)}
 progress{width:100%;height:8px;margin-top:8px}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:8;overflow:auto;padding:16px}.modal .card{max-width:520px;margin:20px auto}.who{display:flex;align-items:center;gap:10px}.who img{width:44px;height:44px;border-radius:50%}select{width:100%;background:#0f121c;color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px;font:inherit}.chk{display:flex;align-items:center;gap:8px;color:var(--text);font-size:15px;margin:8px 0}.chk input{width:auto}.chk.off{opacity:.45}.legal{font-size:13px;color:var(--mute);margin-top:12px}.legal a{color:var(--acc)}
+${EXTRA_CSS}
 </style></head><body>
 <header>
   <h1>Reels <span>Bot</span></h1>
@@ -37,7 +40,7 @@ progress{width:100%;height:8px;margin-top:8px}
     <button data-tab="videos" class="on">🎬 Videolar</button>
     <button data-tab="music">🎵 Müzik</button>
     <button data-tab="queue">📋 Kuyruk</button>
-    <button data-tab="run">▶️ Üret</button>
+    <button data-tab="run">▶️ Üret</button>${EXTRA_TABS}
   </nav>
 </header>
 <main>
@@ -100,7 +103,7 @@ progress{width:100%;height:8px;margin-top:8px}
     <div class="card">
       <b>▶ Sıradaki üretim</b> <span id="nextTime" class="pill">…</span>
       <div id="nextInfo" class="meta"></div>
-    </div>
+    </div>${PREVIEW_CARD}
     <div class="card">
       <b>⭐ Öncelik sırası</b>
       <div class="meta">Yukarıdan aşağı sırayla üretilip paylaşılır, her video çıkınca listeden düşer. Liste bitince bot rastgele devam eder. <b>Rastgele</b> bıraktığın ayarı bot kendisi seçer. Başlangıç boşsa şarkının viral kısmından başlar.</div>
@@ -113,6 +116,8 @@ progress{width:100%;height:8px;margin-top:8px}
       </details>
     </div>
   </section>
+
+${EXTRA_SECTIONS}
 
   <section id="run" class="hide">
     <div class="card">
@@ -219,8 +224,8 @@ $("#pw").addEventListener("keydown", (e) => e.key === "Enter" && $("#loginBtn").
 
 function openTab(name) {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
-  ["videos", "music", "queue", "run"].forEach((t) => $("#" + t).classList.toggle("hide", t !== name));
-  ({ videos: loadVideos, music: loadMusic, queue: loadQueue, run: loadRuns })[name]().catch((e) => toast(e.message));
+  ["videos", "music", "queue", "run", "requests", "perf"].forEach((t) => $("#" + t).classList.toggle("hide", t !== name));
+  ({ videos: loadVideos, music: loadMusic, queue: loadQueue, run: loadRuns, requests: loadRequests, perf: loadPerf })[name]().catch((e) => toast(e.message));
 }
 document.querySelectorAll("#tabs button").forEach((b) => b.onclick = () => openTab(b.dataset.tab));
 
@@ -463,6 +468,7 @@ async function loadQueue() {
   $("#queueText").value = text;
   $("#nextTime").textContent = "⏰ " + nextSlot(sch.times || []);
   renderQueue(); renderNext();
+  loadPreview().catch((e) => { $("#pvState").textContent = "❌ " + e.message; });
 }
 $("#qAdd").onclick = () => { QUEUE.push({ song: "", start: "", theme: "", rings: "", balls: "", shape: "", mode: "", seconds: "", speed: "" }); renderQueue(); };
 $("#qSave").onclick = async () => {
@@ -604,9 +610,11 @@ $("#ttPost").onclick = async () => {
   } catch (e) { $("#ttMsg").textContent = "❌ " + e.message; btn.disabled = false; }
 };
 
+${EXTRA_JS}
 async function start() {
   $("#tabs").classList.remove("hide");
   openTab("videos");
+  api("requests").then((d) => { REQ = d; showReqCount(); }).catch(() => {});
 }
 if (/FBAN|FBAV|Instagram|WhatsApp|; wv[)]/i.test(navigator.userAgent)) $("#inapp").classList.remove("hide");
 api("videos").then(start).catch(() => {});

@@ -8,7 +8,7 @@
 //   TikTok:    Content Posting API (Direct Post), scope video.publish
 // GitHub Actions asks the Worker to publish after each daily video.
 
-const IG_GRAPH = "https://graph.facebook.com/v27.0";
+export const IG_GRAPH = "https://graph.facebook.com/v27.0";
 // upload + read-only (view counts of our own Shorts for the stats learning) + force-ssl
 // (posting the first comment; takes effect after the next "YouTube'u bağla")
 const YT_SCOPE = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.force-ssl";
@@ -262,6 +262,18 @@ async function ytCallback(env, url) {
   return done("✅ YouTube bağlandı. Günlük videolar Shorts olarak otomatik yüklenecek.");
 }
 
+// Short-lived YouTube token from the stored refresh token: {token} or {error}.
+export async function ytAccessToken(env) {
+  const yt = await env.KV.get("auth:yt", "json");
+  if (!yt?.refresh) return { error: "YouTube bağlı değil" };
+  const r = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    body: new URLSearchParams({ client_id: yt.clientId, client_secret: yt.clientSecret, refresh_token: yt.refresh, grant_type: "refresh_token" }),
+  });
+  const j = await r.json().catch(() => ({}));
+  return j.access_token ? { token: j.access_token } : { error: j.error_description || j.error || `HTTP ${r.status}` };
+}
+
 // Unified-login system-user tokens never expire, so nothing to refresh. Kept so the
 // daily cron call in index.js stays harmless.
 export async function refreshInstagram() {}
@@ -330,14 +342,9 @@ export async function socialBotApi(action, request, env) {
     return json({ access_token: tok.access_token });
   }
   if (action === "social/yt-token" && request.method === "GET") {
-    const yt = await env.KV.get("auth:yt", "json");
-    if (!cfg.youtube || !yt?.refresh) return json({ skipped: true });
-    const r = await fetch("https://oauth2.googleapis.com/token", {
-      method: "POST",
-      body: new URLSearchParams({ client_id: yt.clientId, client_secret: yt.clientSecret, refresh_token: yt.refresh, grant_type: "refresh_token" }),
-    });
-    const j = await r.json().catch(() => ({}));
-    return json(j.access_token ? { access_token: j.access_token } : { error: j.error_description || j.error || r.status }, j.access_token ? 200 : 502);
+    if (!cfg.youtube || !(await env.KV.get("auth:yt", "json"))?.refresh) return json({ skipped: true });
+    const { token, error } = await ytAccessToken(env);
+    return json(token ? { access_token: token } : { error }, token ? 200 : 502);
   }
   return null;
 }

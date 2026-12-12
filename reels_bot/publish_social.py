@@ -131,6 +131,18 @@ def comment_youtube(video_id: str | None, message: str) -> None:
     print("youtube: first comment", "ok" if code == 200 else f"{code} {raw[:160]!r}")
 
 
+def answer_requests(video_name: str) -> None:
+    """Reply to the viewers whose request (approved in the panel) is this video's song."""
+    entry = next((h for h in reversed(stats.load_history()) if h.get("video") == video_name), None)
+    posts = (entry or {}).get("posts") or {}
+    if not posts:
+        return
+    res = _bot("POST", "requests-answer", {"track": entry["track"], "part": entry.get("episode"),
+                                           "platforms": sorted(posts)})
+    for r in res.get("results", []):
+        print(f"request reply on {r['platform']}: {r['status']} {r.get('error') or ''}")
+
+
 TT_API = "https://open.tiktokapis.com/v2"
 MB = 1024 * 1024
 TT_CHUNK = 10 * MB
@@ -230,6 +242,10 @@ def main() -> None:
             stats.record_post(mp4.name, "tiktok", post_tiktok(mp4, tt.get("caption", caption), meta.get("cover_ms")))
         except Exception as exc:  # noqa: BLE001
             print("tiktok error:", exc)
+        try:
+            answer_requests(mp4.name)
+        except Exception as exc:  # noqa: BLE001
+            print("request reply error:", exc)
 
 
 if __name__ == "__main__":

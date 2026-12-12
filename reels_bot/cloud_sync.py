@@ -25,6 +25,11 @@ STATE = {
 PUSH_BACK = ("queue", "history")   # cues are only edited in the panel
 
 
+class WorkerError(RuntimeError):
+    """HTTP error from the Worker. A normal exception (not SystemExit), so callers that
+    must not fail — stats, posting to the next platform — can really catch it."""
+
+
 def _auth_token() -> str:
     """GitHub Actions OIDC token (audience reels-bot), or BOT_TOKEN for local runs."""
     req_url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL")
@@ -50,7 +55,7 @@ def _api(method: str, path: str, params: dict | None = None, body: bytes | None 
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             return None
-        raise SystemExit(f"Worker {method} {path} -> HTTP {exc.code}: {exc.read()[:200]!r}") from exc
+        raise WorkerError(f"Worker {method} {path} -> HTTP {exc.code}: {exc.read()[:200]!r}") from exc
 
 
 def pull() -> None:
@@ -96,6 +101,13 @@ def remove_music(name: str) -> None:
     """Take a used song off the list so it is never picked again."""
     _api("DELETE", "/api/bot/music-file", {"name": name})
     print(f"removed used song: {name}")
+
+
+def push_preview(video: Path, meta: dict) -> None:
+    """Preview clip first, then its settings: the panel shows it once the settings change."""
+    _api("PUT", "/api/bot/preview-video", {"id": meta["id"]}, video.read_bytes())
+    _api("PUT", "/api/bot/preview", None, json.dumps(meta, ensure_ascii=False).encode())
+    print("preview sent to the panel")
 
 
 def push() -> None:

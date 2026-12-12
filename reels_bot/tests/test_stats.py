@@ -73,3 +73,22 @@ def test_part_number_continues_the_numbered_series(tmp_path):
     h.write_text(json.dumps(old + [{"video": "v11.mp4", "episode": 2}]), "utf-8")
     assert _next_episode(h) == 3
     assert _next_episode(tmp_path / "missing.json") == 1
+
+
+def test_youtube_numbers_survive_a_missing_instagram_permission(tmp_path, monkeypatch):
+    import json
+    from datetime import datetime, timedelta
+
+    import cloud_sync
+    import publish_social
+
+    def denied(*_a, **_k):
+        raise cloud_sync.WorkerError("HTTP 502: (#10) no permission")
+
+    made = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%d_%H%M%S")
+    path = tmp_path / "history.json"
+    path.write_text(json.dumps([{"time": made, "posts": {"instagram": "1", "youtube": "v"}}]), "utf-8")
+    monkeypatch.setattr(publish_social, "_bot", denied)
+    monkeypatch.setattr(stats, "_yt_numbers", lambda ids: {"v": {"yt_views": 1500}})
+    assert stats.collect(path) == 1
+    assert json.loads(path.read_text("utf-8"))[0]["stats"]["yt_views"] == 1500

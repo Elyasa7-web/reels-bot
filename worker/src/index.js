@@ -8,6 +8,9 @@
 import { PANEL_HTML } from "./panel.js";
 import { refreshInstagram, socialBotApi, socialPanelApi } from "./social.js";
 import { legalPages } from "./legal.js";
+import { requestsBotApi, requestsPanelApi } from "./requests.js";
+import { performanceApi } from "./performance.js";
+import { previewBotApi, previewPanelApi } from "./preview.js";
 
 const SESSION_DAYS = 30;
 const KV_MAX = 25 * 1024 * 1024;
@@ -273,6 +276,8 @@ async function botApi(request, env, url) {
   }
   const social = await socialBotApi(action, request, env);
   if (social) return social;
+  const extra = (await requestsBotApi(action, request, env)) || (await previewBotApi(action, request, env, url));
+  if (extra) return extra;
   return json({ error: "unknown action" }, 404);
 }
 
@@ -358,6 +363,10 @@ async function panelApi(request, env, url) {
   const p = url.searchParams;
   const social = await socialPanelApi(path, request, env, url, { openAsset: (id) => openAsset(env, id) });
   if (social) return social;
+  const extra = (await requestsPanelApi(path, request, env, async () => (await listMusic(env)).map((m) => m.name)))
+    || (await previewPanelApi(path, request, env, url, github))
+    || (path === "performance" && (await performanceApi(path, request, env, (await getSchedule(env)).times)));
+  if (extra) return extra;
 
   if (path === "schedule" && method === "GET") return json(await getSchedule(env));
   if (path === "schedule" && method === "PUT") {

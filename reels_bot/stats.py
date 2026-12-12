@@ -17,6 +17,8 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import cloud_sync
+
 ROOT = Path(__file__).resolve().parent
 HISTORY = ROOT / json.loads((ROOT / "config.json").read_text("utf-8"))["history_file"]
 MAX_AGE_DAYS = 30
@@ -28,6 +30,10 @@ RECENT_AVOID = 2              # never reuse a value from the last 2 videos (when
 
 def _load(path: Path) -> list[dict]:
     return json.loads(path.read_text("utf-8")) if path.exists() else []
+
+
+def load_history() -> list[dict]:
+    return _load(HISTORY)
 
 
 def _save(path: Path, items: list[dict]) -> None:
@@ -92,7 +98,10 @@ def weighted_choice(options: list, key: str, rnd: random.Random | None = None,
 # ---------------------------------------------------------------- collecting (CI)
 def _ig_numbers(media_id: str) -> dict:
     from publish_social import _bot
-    res = _bot("GET", "social/ig-insights", params={"id": media_id})
+    try:
+        res = _bot("GET", "social/ig-insights", params={"id": media_id})
+    except cloud_sync.WorkerError as exc:      # e.g. the insights permission is missing
+        res = {"error": str(exc)}
     if res.get("error") or res.get("skipped"):
         print("instagram stats:", res)
         return {}
