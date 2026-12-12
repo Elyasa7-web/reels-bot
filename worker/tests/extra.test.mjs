@@ -17,6 +17,8 @@ test("matches a comment to an uploaded song, and not on filler words", () => {
 test("sorts requests before other comments", () => {
   assert.ok(looksLikeRequest("Do Blinding Lights next"));
   assert.ok(looksLikeRequest("şunu yapar mısın"));
+  assert.ok(looksLikeRequest("Ruby — kaiser chiefs"));
+  assert.equal(matchSong("Ruby — kaiser chiefs", ["Kaiser Chiefs - Ruby (Official Video).mp3", ...SONGS]), "Kaiser Chiefs - Ruby (Official Video).mp3");
   assert.ok(!looksLikeRequest("what's the song name?"));
   assert.ok(!looksLikeRequest("so satisfying"));
 });

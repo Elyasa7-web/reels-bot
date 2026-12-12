@@ -24,7 +24,7 @@ const words = (text) => (String(text || "").toLowerCase().match(/[\p{L}\p{N}]+/g
 export function looksLikeRequest(text) {
   const t = String(text || "").toLowerCase();
   if (/(what|which)('s| is)?.{0,15}(song|music)|(song|music) name|name of|şarkının adı|şarkı ne/.test(t)) return false;
-  return /\b(do|make|use|play|try|add|request|song|next|pls|plz|please|can you|could you|by)\b|şarkı|yapar|yapsana|yap\b|istek|müzik|ekle|sıradaki| - /.test(t);
+  return /\b(do|make|use|play|try|add|request|song|next|pls|plz|please|can you|could you|by)\b|şarkı|yapar|yapsana|yap\b|istek|müzik|ekle|sıradaki| [-–—] /.test(t);
 }
 
 /** Uploaded song whose name shares the most words with the comment, or null. */
