@@ -16,13 +16,13 @@ on:
         description: "Başlangıç, ör. 1:05 (boş = otomatik)"
         default: ""
       seconds:
-        description: "Süre sn (boş = 30-40 rastgele)"
+        description: "Süre sn (boş = 45-55 rastgele)"
         default: ""
       footage:
         description: "Arka plan görüntüsü ekle (true/false)"
         default: "false"
       remove_song:
-        description: "Kullanılan şarkıyı listeden sil (sadece günlük 08:00 üretimi: true)"
+        description: "Kullanılan şarkıyı listeden sil (sadece günlük otomatik üretim: true)"
         default: "false"
 
 permissions:

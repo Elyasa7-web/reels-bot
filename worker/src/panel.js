@@ -149,8 +149,8 @@ ${EXTRA_SECTIONS}
     </div>
     <div class="card">
       <b>⏰ Otomatik üretim saatleri</b>
-      <div class="meta">Her gün bu saatlerde (Türkiye saati) otomatik video üretilir ve kullanılan şarkı listeden silinir. Birden fazla saat yazabilirsin: <code>08:00, 20:00</code></div>
-      <label>Saatler</label><input id="schTimes" placeholder="08:00">
+      <div class="meta">Her gün bu saatlerde (Türkiye saati) otomatik video üretilir ve kullanılan şarkı listeden silinir. Birden fazla saat yazabilirsin: <code>11:50, 16:50, 19:50</code></div>
+      <label>Saatler</label><input id="schTimes" placeholder="11:50, 16:50, 19:50">
       <label>Her seferde kaç video</label><input id="schCount" type="number" min="1" max="5" value="2">
       <div class="row"><button id="schSave" class="primary">Kaydet</button></div>
     </div>
@@ -164,7 +164,7 @@ ${EXTRA_SECTIONS}
       <label>Adet</label><input id="rCount" type="number" min="1" max="5" value="1">
       <label>Şarkı (boş = kuyruk / rastgele)</label><input id="rSong" placeholder="ör. stressed out">
       <label>Başlangıç (boş = otomatik nakarat)</label><input id="rStart" placeholder="ör. 1:05">
-      <label>Süre sn (boş = 45-60)</label><input id="rSec" type="number" min="10" max="90">
+      <label>Süre sn (boş = 45-55)</label><input id="rSec" type="number" min="10" max="90">
       <div class="row"><button id="runBtn" class="primary">▶️ Üretimi başlat</button></div>
     </div>
     <div class="card"><b>Son çalışmalar</b><div id="runs" class="list"></div></div>
@@ -235,7 +235,10 @@ async function loadVideos() {
   $("#ghSetup").classList.toggle("hide", !needsGithub);
   if (needsGithub) { box.innerHTML = '<div class="empty">GitHub bağlantısı kurulunca videolar burada görünecek.</div>'; return; }
   if (error) { box.innerHTML = '<div class="empty">' + esc(error) + "</div>"; return; }
-  if (!videos.length) { box.innerHTML = '<div class="empty">Henüz video yok. Her sabah 08:00\\'de 2 video gelir.</div>'; return; }
+  if (!videos.length) {
+    const { times = [], count = 1 } = await api("schedule").catch(() => ({}));
+    box.innerHTML = '<div class="empty">Henüz video yok.' + (times.length ? " Her gün " + esc(times.join(", ")) + " saatlerinde toplam " + times.length * count + " video gelir." : "") + "</div>"; return;
+  }
   box.innerHTML = videos.map((v, i) => \`
     <div class="card">
       <video controls playsinline preload="none" \${v.jpg ? 'poster="' + assetUrl(v.jpg.id) + '"' : ""} src="\${assetUrl(v.mp4.id)}"></video>
