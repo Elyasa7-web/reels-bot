@@ -3,7 +3,7 @@ name: Karar Hatti
 # KARAR HATTI hikâye botu. Sadece paneldeki butonlarla başlar, zamanlayıcısı yok:
 #   "… ile devam et" → make      (bölümü hazırlar, paylaşmaz)
 #   "Videoyu hazırla"  → film      (yüklenen sesle videoyu çıkarır, paylaşmaz)
-#   "Paylaş"          → publish   (hazır bölümü Instagram'da paylaşır)
+#   "Paylaş"          → publish   (hazır bölümü Instagram ve YouTube'da paylaşır)
 # Kod değişince: check (deneme videosu çıkarır, bekleyen bölümün açıklamasını yeniler, hiçbir şey paylaşmaz)
 on:
   push:

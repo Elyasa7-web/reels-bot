@@ -20,3 +20,4 @@ id = "19f652219657454eb5a6f09ec630cafb"
 GITHUB_REPO = "Elyasa7-web/reels-bot"
 WORKFLOW_FILE = "story.yml"
 IG_NEVER = "whisperr.music"   # müzik hesabına yanlışlıkla paylaşım yapılmasın
+YT_ONLY = "UCvbLrjMkc15lsN5CcZ8sv3g"   # sadece Karar Hattı YouTube kanalı bağlanabilir

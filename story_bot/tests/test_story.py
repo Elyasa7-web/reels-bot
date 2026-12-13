@@ -15,6 +15,7 @@ import cover  # noqa: E402
 import narrate  # noqa: E402
 import run  # noqa: E402
 import write_story as ws  # noqa: E402
+import youtube  # noqa: E402
 
 SEASON = json.loads((HERE / "seasons" / "s01.json").read_text(encoding="utf-8"))
 EP = {**json.loads((HERE / "episodes" / "s01e01.json").read_text(encoding="utf-8")), "id": "s01e01", "n": 1}
@@ -200,10 +201,47 @@ class Film(unittest.TestCase):
 
 
 class Publish(unittest.TestCase):
-    def test_a_posted_episode_is_not_posted_again(self):
-        with mock.patch.object(api, "call_json", lambda *a, **k: {"status": "published"}), mock.patch.object(run, "post") as post:
-            self.assertRaises(RuntimeError, run.publish, "s01e01")
-            post.assert_not_called()
+    def publish(self, instagram, youtube_, **saved):
+        """Runs publish with fake places; returns the ids it reported, the comments and the last status."""
+        puts, said, status = [], [], []
+        ep = {"id": "s01e01", "n": 1, "choices": ["KAL", "KOŞ"], "status": "ready", **saved}
+
+        def place(answer):
+            return mock.Mock(side_effect=answer if isinstance(answer, Exception) else None, return_value=answer)
+        self.ig, self.yt = place(instagram), place(youtube_)
+        places = (("Instagram", "media_id", self.ig, lambda i, t: said.append(i)), ("YouTube", "youtube_id", self.yt, lambda i, t: said.append(i)))
+        with mock.patch.object(api, "call_json", lambda *a, **k: ep), mock.patch.object(api, "call", lambda *a, **k: puts.append(a[2])), \
+                mock.patch.object(api, "status", lambda t, **k: status.append((t, k.get("error", False)))), mock.patch.object(run, "PLACES", places):
+            run.publish("s01e01")
+        return puts, said, status[-1]
+
+    def test_one_press_posts_to_both(self):
+        puts, said, (text, error) = self.publish("111", "abc")
+        self.assertEqual(puts[-1], {"media_id": "111", "youtube_id": "abc"})
+        self.assertEqual(said, ["111", "abc"])
+        self.assertIn("Instagram ve YouTube", text)
+        self.assertFalse(error)
+
+    def test_a_place_that_has_it_is_left_alone(self):
+        puts, _, _ = self.publish("999", "abc", status="published", media_id="111")
+        self.ig.assert_not_called()
+        self.assertEqual(puts, [{"media_id": "111", "youtube_id": "abc"}])
+        with self.assertRaises(RuntimeError):
+            self.publish("999", "xyz", status="published", media_id="111", youtube_id="abc")
+
+    def test_one_failure_does_not_stop_the_other(self):
+        puts, _, (text, error) = self.publish(RuntimeError("bozuk"), "abc")
+        self.assertEqual(puts, [{"youtube_id": "abc"}])
+        self.assertIn("Instagram olmadı: bozuk", text)
+        self.assertTrue(error)
+        self.assertRaises(RuntimeError, self.publish, None, None)
+
+    def test_youtube_details(self):
+        d = youtube.details("a" * 120, run.caption(EP, "Abone ol"), ["hikaye"])
+        self.assertEqual(len(d["snippet"]["title"]), 100)
+        self.assertIn("Abone ol, kaçırma.", d["snippet"]["description"])
+        self.assertTrue(d["status"]["containsSyntheticMedia"])
+        self.assertFalse(d["status"]["selfDeclaredMadeForKids"])
 
 
 if __name__ == "__main__":

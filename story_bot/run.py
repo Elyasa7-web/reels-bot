@@ -2,7 +2,7 @@
 
   python run.py make            writes the next episode; with a voice it also makes the film (nothing is posted)
   python run.py film ID         makes the film from the recordings the owner uploaded
-  python run.py publish ID      posts a finished episode to Instagram
+  python run.py publish ID      posts a finished episode to Instagram and YouTube (only where it is missing)
   python run.py captions        rewrites the description of hand-written episodes that still wait for Paylaş
 """
 import json
@@ -15,6 +15,7 @@ import urllib.request
 from pathlib import Path
 
 import api
+import youtube
 from build_film import build
 from cover import write_cover
 from draw_scenes import cast_pictures, draw_all
@@ -55,7 +56,7 @@ def next_episode(ctx: dict) -> tuple[dict, dict]:
     return season, {**ep, "id": f"s{season['n']:02d}e{k:02d}", "n": last["n"] + 1, "result": result}
 
 
-def caption(ep: dict) -> str:
+def caption(ep: dict, follow: str = "Takip et") -> str:
     """Headline, two short paragraphs, the vote, what comes next, five tags."""
     (a, b), last = ep["choices"], ep.get("last")            # the last vote of a season picks the next story
     ask, then = ("Sıradaki hikâye hangisi olsun?", "yeni hikâye o olur") if last else ("Sen olsan ne yapardın?", "hikâye oradan devam eder")
@@ -65,7 +66,7 @@ def caption(ep: dict) -> str:
         f"{ep['hook']} | Karar Hattı {ep['n']}",
         "\n".join(ep["teaser"]),
         f"{ask}\nYorumlara tek kelime yaz: {a} ya da {b}.\nÇoğunluk hangisini yazarsa, {then}.",
-        f"{coming} yakında. Takip et, kaçırma.\n{tags}",
+        f"{coming} yakında. {follow}, kaçırma.\n{tags}",
         "Görüntü ve ses yapay zekâ ile hazırlandı. Ses: elevenlabs.io"])
 
 
@@ -177,13 +178,22 @@ def film(ep: dict, season: dict) -> None:
 
 
 # ------------------------------------------------------------------ publish
-def post(ep: dict) -> str:
+def post_youtube(ep: dict) -> str | None:
+    story = ep["episode"]
+    with urllib.request.urlopen(urllib.request.Request(f"{api.worker_url()}/pub/v/{int(ep['asset'])}.mp4", headers={"User-Agent": "story-bot"}), timeout=300) as r:
+        film = r.read()
+    return youtube.upload(film, f"{story['hook']} | Karar Hattı {ep['n']}", caption(story, "Abone ol"), [*story["tags"], *TAGS])
+
+
+def post_instagram(ep: dict) -> str | None:
     url = f"{api.worker_url()}/pub/v/{int(ep['asset'])}.mp4"
     with urllib.request.urlopen(urllib.request.Request(url, headers={"Range": "bytes=0-99", "User-Agent": "story-bot"}), timeout=60) as r:
         r.read()                                            # Instagram must be able to open it
     made = api.call_json("POST", "social/ig-create", {"video_url": url, "caption": ep["caption"], "cover_url": f"{api.worker_url()}/pub/c/{ep['id']}.jpg"})
+    if made.get("skipped"):
+        return None
     if not made.get("id"):
-        raise RuntimeError("Instagram hesabı bağlı değil.")
+        raise RuntimeError(f"Instagram videoyu almadı: {made}")
     for _ in range(60):
         time.sleep(10)
         st = api.call_json("GET", "social/ig-status", id=made["id"])
@@ -199,18 +209,41 @@ def post(ep: dict) -> str:
         raise RuntimeError(f"Instagram cevap vermedi. Tekrar basmadan önce hesabına bak, video yayında olabilir. ({e})") from e
 
 
+def comment_instagram(media: str, text: str) -> None:
+    api.call("POST", "social/ig-comment", {"media_id": media, "message": text}, retry=False)
+
+
+PLACES = (("Instagram", "media_id", post_instagram, comment_instagram), ("YouTube", "youtube_id", post_youtube, youtube.comment))
+
+
 def publish(ep_id: str) -> None:
+    """Posts where the episode is still missing. One place that fails doesn't stop the other."""
     ep = api.call_json("GET", "story/episode", id=ep_id)
-    if ep["status"] != "ready":
-        raise RuntimeError("Bu bölüm zaten paylaşılmış.")
-    media, note = post(ep), ""
-    api.call("PUT", "story/published", {"media_id": media}, id=ep_id)
-    try:
-        api.call("POST", "social/ig-comment", {"media_id": media, "message": first_comment(ep)}, retry=False)
-    except api.ApiError as e:                               # the video is live, only the comment is missing
-        print("first comment:", e)
-        note = " İlk yorum yazılamadı, istersen kendin yaz."
-    api.status(f"{ep['n']}. bölüm Instagram'da yayında.{note} Yorumlar gelince kararı buradan seç.")
+    if ep["status"] not in ("ready", "published"):
+        raise RuntimeError("Bu bölüm henüz hazır değil.")
+    ids, done, notes = {key: ep[key] for _, key, *_ in PLACES if ep.get(key)}, [], []
+    for name, key, post, comment in PLACES:
+        if key in ids:
+            continue
+        try:
+            new = post(ep)
+        except Exception as e:
+            print(name, repr(e))
+            notes.append(f"{name} olmadı: {e}")
+            continue
+        if not new:                                         # not connected
+            continue
+        ids = {**ids, key: new}
+        done.append(name)
+        api.call("PUT", "story/published", ids, id=ep_id)   # all ids every time: the memory may still show the old list
+        try:
+            comment(new, first_comment(ep))
+        except Exception as e:                              # the video is live, only the comment is missing
+            print(name, "first comment:", repr(e))
+            notes.append(f"{name} ilk yorumu yazılamadı, istersen kendin yaz.")
+    if not done:
+        raise RuntimeError(" ".join(notes) or "Paylaşılacak bağlı hesap yok ya da bölüm zaten paylaşılmış.")
+    api.status(" ".join([f"{ep['n']}. bölüm yayında: {' ve '.join(done)}.", *notes, "Yorumlar gelince kararı buradan seç."]), error=any("olmadı" in n for n in notes))
 
 
 def captions() -> None:

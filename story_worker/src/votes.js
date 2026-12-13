@@ -26,7 +26,7 @@ export function voteOf(text, choices) {
 export function countVotes(comments, choices) {
   const seen = new Set(), counted = [];
   for (const c of [...comments].sort((a, b) => String(a.at).localeCompare(String(b.at)))) {
-    const vote = voteOf(c.text, choices), who = c.user || c.id;
+    const vote = voteOf(c.text, choices), who = c.who || c.user || c.id;
     if (!vote || seen.has(who)) continue;
     seen.add(who);
     counted.push(vote);

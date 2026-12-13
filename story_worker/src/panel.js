@@ -30,6 +30,7 @@ ol{margin:8px 0 0;padding-left:22px;font-size:14px;color:var(--mute)}a{color:var
 <div id="decide"></div>
 <div class="card"><h2>Bağlantılar</h2>
 <div id="ig"></div><div class="row"><a class="btn" id="igGo" href="/api/oauth/instagram/start">Instagram'ı bağla</a></div>
+<div id="yt" style="margin-top:18px"></div><div class="row"><a class="btn" id="ytGo" href="/api/oauth/youtube/start">YouTube'u bağla</a></div>
 <div id="voice" style="margin-top:18px"></div><div class="row"><input id="key" type="password" autocomplete="off" placeholder="ElevenLabs anahtarı" aria-label="ElevenLabs anahtarı"><button id="saveKey">Kaydet</button></div></div>
 <div class="card"><h2>Bölümler</h2><div id="list"></div></div>
 </div></main><script>
@@ -45,6 +46,8 @@ async function api(path, body) {
 const when = (s) => new Date(s).toLocaleString("tr-TR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 const color = (choices, c) => (c === choices[0] ? "var(--teal)" : "var(--amber)");
 let D = null;
+const PLACE = { instagram: "Instagram", youtube: "YouTube" };
+const names = (list) => list.map((p) => PLACE[p]).join(" ve ") || "Instagram ve YouTube";
 async function act(btn, work) {
   btn.disabled = true;
   try { await work(); await load(); } catch (e) { alert(e.message); btn.disabled = false; return; }
@@ -53,15 +56,15 @@ async function act(btn, work) {
 
 // ---- the finished video and the share button ----
 function showReady(ep) {
-  const box = $("#ready"), mark = ep ? ep.id + ep.created + D.busy : "";
+  const box = $("#ready"), mark = ep ? ep.id + ep.created + D.busy + D.places : "";
   if (box.dataset.mark === mark) return;             // don't restart a playing video
   box.dataset.mark = mark;
   if (!ep) { box.innerHTML = ""; return; }
   const off = D.busy ? " disabled" : "";
-  box.innerHTML = '<div class="card"><h2>' + ep.n + ". bölüm hazır: " + esc(ep.title) + '</h2><div class="mute">İzle. Beğendiysen Paylaş\'a bas, Instagram\'da herkese açık yayınlanır. Basmadan paylaşılmaz. Kapak ve açıklama da birlikte gider.</div>' +
+  box.innerHTML = '<div class="card"><h2>' + ep.n + ". bölüm hazır: " + esc(ep.title) + '</h2><div class="mute">İzle. Beğendiysen Paylaş\'a bas, ' + names(D.places) + ' hesabında herkese açık yayınlanır. Basmadan paylaşılmaz. Kapak ve açıklama da birlikte gider.</div>' +
     '<video controls playsinline preload="metadata" src="/api/asset?id=' + Number(ep.asset) + '"></video><div class="row"><button class="go big" id="share"' + off + ">Paylaş</button></div>" +
     '<h2 style="margin-top:18px">Kapak ve açıklama</h2><img class="cover" alt="Kapak resmi" src="/pub/c/' + esc(ep.id) + ".jpg?" + esc(ep.created) + '"><pre>' + esc(ep.caption) + '</pre><div class="row"><a class="btn" href="/api/asset?dl=1&id=' + Number(ep.asset) + '">Videoyu indir</a><button class="bad" id="del"' + off + ">Sil</button></div></div>";
-  $("#share").onclick = (e) => { if (confirm(ep.n + ". bölüm Instagram'da paylaşılsın mı?")) act(e.target, () => api("story/share", { id: ep.id })); };
+  $("#share").onclick = (e) => { if (confirm(ep.n + ". bölüm paylaşılsın mı? Yer: " + names(D.places))) act(e.target, () => api("story/share", { id: ep.id })); };
   $("#del").onclick = (e) => { if (confirm("Bu bölüm silinsin mi?")) act(e.target, () => api("story/delete", { id: ep.id })); };
 }
 
@@ -92,13 +95,15 @@ function showDecision() {
   } else {
     const votes = D.votes || {}, total = ep.choices.reduce((t, c) => t + (votes[c] || 0), 0);
     const bars = ep.choices.map((c) => '<div class="vote"><b>' + esc(c) + '</b><i style="background:' + color(ep.choices, c) + ";width:" + (total ? (100 * (votes[c] || 0)) / total : 0) + '%"></i><span>' + (votes[c] || 0) + " oy</span></div>").join("");
-    const comments = (D.comments || []).map((c) => '<div class="c"><b>' + esc(c.user) + "</b>" + (c.vote ? '<span class="tag" style="background:' + color(ep.choices, c.vote) + '">' + esc(c.vote) + "</span>" : "") + "<br>" + esc(c.text) + "</div>").join("");
+    const comments = (D.comments || []).map((c) => '<div class="c"><b>' + esc(c.user) + '</b> <span class="mute">' + esc(c.place) + "</span>" + (c.vote ? '<span class="tag" style="background:' + color(ep.choices, c.vote) + '">' + esc(c.vote) + "</span>" : "") + "<br>" + esc(c.text) + "</div>").join("");
+    const more = D.missing.length ? '<div class="row"><button class="go" id="more"' + (D.busy ? " disabled" : "") + ">" + names(D.missing) + " hesabında da paylaş</button></div>" : "";
     const next = D.ready || D.toRecord ? '<div class="mute" style="margin-top:12px">Yeni karar için önce bekleyen bölümü paylaş ya da sil.</div>' :
       '<h2 style="margin-top:18px">Kararı nasıl verdiler?</h2><div class="mute">Seçtiğin karara göre ' + (ep.n + 1) + '. bölüm hazırlanır. Yaklaşık 30 dakika sürer. Sen Paylaş demeden yayınlanmaz.</div><div class="pick">' +
       ep.choices.map((c) => '<button class="go" style="background:' + color(ep.choices, c) + ";border-color:" + color(ep.choices, c) + '" data-make="' + esc(c) + '"' + (D.busy ? " disabled" : "") + ">" + esc(c) + " ile devam et</button>").join("") + "</div>";
-    box.innerHTML = '<div class="card"><h2>' + ep.n + ". bölüm: seyirci ne diyor?</h2>" + (D.voteError ? '<div class="err">Yorumlar okunamadı: ' + esc(D.voteError) + "</div>" : bars + '<div class="mute" style="margin-top:8px">' + (total ? "Kişi başına bir oy sayılır." : "Henüz oy yok.") + "</div>") + next +
+    box.innerHTML = '<div class="card"><h2>' + ep.n + ". bölüm: seyirci ne diyor?</h2>" + (D.voteError ? '<div class="err">Yorumlar okunamadı: ' + esc(D.voteError) + "</div>" : bars + '<div class="mute" style="margin-top:8px">' + (total ? "Kişi başına bir oy sayılır." : "Henüz oy yok.") + "</div>" + (D.voteWarning ? '<div class="err">Eksik olabilir. ' + esc(D.voteWarning) + "</div>" : "")) + more + next +
       (comments ? "<details" + (box.querySelector("details[open]") ? " open" : "") + "><summary>Yorumları oku (" + D.comments.length + ")</summary>" + comments + "</details>" : "") + "</div>";
   }
+  if ($("#more")) $("#more").onclick = (e) => { if (confirm(ep.n + ". bölüm paylaşılsın mı? Yer: " + names(D.missing))) act(e.target, () => api("story/share", { id: ep.id })); };
   box.querySelectorAll("[data-make]").forEach((b) => (b.onclick = (e) => {
     const c = b.dataset.make;
     if (!c || confirm("Karar " + c + " olsun ve yeni bölüm hazırlansın mı?")) act(e.target, () => api("story/make", { choice: c }));
@@ -117,6 +122,8 @@ async function connections() {
   const c = await api("connections"), v = c.voice;
   $("#ig").innerHTML = c.instagram ? '<span class="ok">Instagram bağlı: @' + esc(c.instagram) + "</span>" : "Instagram bağlı değil.";
   $("#igGo").textContent = c.instagram ? "Başka hesap bağla" : "Instagram'ı bağla";
+  $("#yt").innerHTML = c.youtube ? '<span class="ok">YouTube bağlı: ' + esc(c.youtube) + "</span>" : "YouTube bağlı değil.";
+  $("#ytGo").textContent = c.youtube ? "Yeniden bağla" : "YouTube'u bağla";
   $("#voice").innerHTML = !v.set ? "Ses: sen yüklüyorsun. ElevenLabs aboneliği alırsan anahtarı buraya ekle, bot sesi kendisi yapar." : '<span class="ok">Ses bağlı.</span> ' + (v.left == null ? "" : '<span class="mute">Bu ay kalan: ' + v.left.toLocaleString("tr-TR") + " harf, yaklaşık " + Math.floor(v.left / 1250) + " bölüm." + (v.tier === "free" ? " Ücretsiz plan, para kazanılan videoda kullanılamaz." : "") + "</span>");
 }
 $("#login").onsubmit = async (e) => { e.preventDefault(); try { await api("login", { password: $("#pw").value }); $("#pw").value = ""; boot(); } catch (x) { alert(x.message); } };

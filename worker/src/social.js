@@ -111,7 +111,7 @@ export async function socialPanelApi(path, request, env, url, helpers = {}) {
     u.searchParams.set("response_type", "code");
     u.searchParams.set("scope", YT_SCOPE);
     u.searchParams.set("access_type", "offline");
-    u.searchParams.set("prompt", "consent");
+    u.searchParams.set("prompt", env.YT_ONLY ? "consent select_account" : "consent");
     return Response.redirect(u.toString(), 302);
   }
   if (path === "oauth/tiktok/start") {
@@ -262,6 +262,13 @@ async function ytCallback(env, url) {
   });
   const tok = await r.json().catch(() => ({}));
   if (!r.ok || !tok.refresh_token) return done("❌ YouTube token alınamadı: " + (tok.error_description || tok.error || r.status));
+  if (env.YT_ONLY) {                                          // the story bot: only its own channel is accepted
+    const who = await fetch("https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true", { headers: { authorization: `Bearer ${tok.access_token}` } });
+    const mine = (await who.json().catch(() => ({}))).items?.[0];
+    if (mine?.id !== env.YT_ONLY) return done(`❌ Yanlış kanal seçildi${mine ? " (" + mine.snippet.title.replace(/[<>&]/g, "") + ")" : ""}. Tekrar bağlan ve Karar Hattı kanalını seç.`);
+    await env.KV.put("auth:yt", JSON.stringify({ ...yt, refresh: tok.refresh_token, channelId: mine.id, channel: mine.snippet.title }));
+    return done("✅ YouTube bağlandı (Karar Hattı). Video sadece Paylaş'a basınca paylaşılır.");
+  }
   await env.KV.put("auth:yt", JSON.stringify({ ...yt, refresh: tok.refresh_token }));
   return done("✅ YouTube bağlandı. Günlük videolar Shorts olarak otomatik yüklenecek.");
 }

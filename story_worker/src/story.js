@@ -2,15 +2,15 @@
 //   1. the owner reads the votes and picks the decision  → Actions writes the next episode
 //   2. no ElevenLabs key: the owner uploads the recordings → Actions makes the film
 //   3. the owner watches it and presses "Paylaş"          → Actions posts it
-// KV: story:index  [{id, n, title, choices, status, asset, media_id, result, ...}] newest last
+// KV: story:index  [{id, n, title, choices, status, asset, media_id, youtube_id, result, ...}] newest last
 //     story:audio:<id>:<who> uploaded recording, story:cover:<id> jpeg
 //     story:ep:<id> full episode, story:season the season's plan, story:status {text, error, busy, at}
 import { github, githubToken, json } from "../../worker/src/core.js";
-import { IG_GRAPH } from "../../worker/src/social.js";
 import { voiceKey } from "./ai.js";
+import { readComments } from "./comments.js";
 import { countVotes, resultOf, voteOf } from "./votes.js";
 
-const MAX_JSON = 1_000_000, COMMENT_PAGES = 20, IN_CONTEXT = 12, SHOWN_COMMENTS = 40;
+const MAX_JSON = 1_000_000, IN_CONTEXT = 12, SHOWN_COMMENTS = 40;
 const BUSY_MS = 3 * 3600e3;                         // a run that says nothing for 3 h is dead
 const MAX_AUDIO = 15e6, MAX_COVER = 8e6;
 const WAITING = ["voice", "ready"];                // not posted yet
@@ -21,7 +21,13 @@ const get = async (env, key, fallback) => (await env.KV.get(key, "json")) ?? fal
 const put = (env, key, value) => env.KV.put(key, JSON.stringify(value));
 const getIndex = (env) => get(env, "story:index", []);
 const lastPublished = (index) => [...index].reverse().find((e) => e.status === "published");
-const igToken = async (env) => (await env.KV.get("auth:ig", "json"))?.token;
+/** The connected places, in the order they are posted to: ["instagram", "youtube"]. */
+async function connected(env) {
+  const [ig, yt] = await Promise.all([env.KV.get("auth:ig", "json"), env.KV.get("auth:yt", "json")]);
+  return [ig?.token && "instagram", yt?.refresh && "youtube"].filter(Boolean);
+}
+const POSTED = { instagram: "media_id", youtube: "youtube_id" };
+const missing = (ep, places) => places.filter((p) => !ep[POSTED[p]]);
 const setStatus = (env, text, { error = false, busy = false } = {}) =>
   put(env, "story:status", { text, error, busy, at: new Date().toISOString() });
 
@@ -33,27 +39,12 @@ async function patch(env, id, changes) {
 }
 
 // ------------------------------------------------------------------ votes
-async function readComments(env, mediaId) {
-  const ig = await env.KV.get("auth:ig", "json");
-  if (!ig?.token) throw new Error("Instagram bağlı değil");
-  const out = [];
-  let url = `${IG_GRAPH}/${mediaId}/comments?fields=id,text,username,timestamp&limit=50`;
-  for (let i = 0; i < COMMENT_PAGES && url; i++) {
-    const r = await fetch(url, { headers: { authorization: `Bearer ${ig.token}` } });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error?.message || `HTTP ${r.status}`);
-    out.push(...(j.data || []).filter((c) => c.username !== ig.username)
-      .map((c) => ({ id: c.id, user: c.username || "", text: c.text || "", at: c.timestamp })));
-    url = j.paging?.next || null;
-  }
-  return out;
-}
-
 async function poll(env, ep) {
-  const comments = await readComments(env, ep.media_id);
-  return { votes: countVotes(comments, ep.choices), comments: [...comments]
+  const { comments, errors, all } = await readComments(env, ep);
+  if (errors.length && errors.length === all) throw new Error(errors.join(" · "));
+  return { voteWarning: errors.join(" · ") || null, votes: countVotes(comments, ep.choices), comments: [...comments]
     .sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, SHOWN_COMMENTS)
-    .map((c) => ({ user: c.user, text: c.text.slice(0, 200), vote: voteOf(c.text, ep.choices) })) };
+    .map((c) => ({ user: c.user, place: c.place, text: c.text.slice(0, 200), vote: voteOf(c.text, ep.choices) })) };
 }
 
 // ------------------------------------------------------------------ starting a run
@@ -90,10 +81,12 @@ const countVotesSafely = (env, ep) => poll(env, ep).then((p) => p.votes)
 
 async function share(env, id) {
   const ep = (await getIndex(env)).find((e) => e.id === id);
-  if (ep?.status !== "ready") return { error: "Paylaşılacak bölüm bulunamadı." };
+  if (!["ready", "published"].includes(ep?.status)) return { error: "Paylaşılacak bölüm bulunamadı." };
   if (await isBusy(env)) return { error: "Bot şu an çalışıyor, bitmesini bekle." };
-  if (!(await igToken(env))) return { error: "Önce Instagram hesabını bağla." };
-  return start(env, { mode: "publish", id }, `${ep.n}. bölüm Instagram'da paylaşılıyor…`);
+  const places = await connected(env);
+  if (!places.length) return { error: "Önce Instagram ya da YouTube hesabını bağla." };
+  if (!missing(ep, places).length) return { error: "Bu bölüm zaten paylaşılmış." };
+  return start(env, { mode: "publish", id }, `${ep.n}. bölüm paylaşılıyor…`);
 }
 
 // ------------------------------------------------------------------ recordings made by the owner
@@ -191,8 +184,11 @@ export async function storyBotApi(action, request, env, url) {
     const { episode, ...meta } = body;
     await put(env, `story:ep:${id}`, episode);
     await put(env, "story:index", [...index.filter((e) => e.id !== id), { ...meta, id, status: meta.status === "voice" ? "voice" : "ready", created: new Date().toISOString() }]);
-  } else if (what === "published" && ID.test(id) && /^\d{5,30}$/.test(String(body.media_id))) {
-    if (!(await patch(env, id, { status: "published", media_id: String(body.media_id), published: new Date().toISOString() }))) return json({ error: "not found" }, 404);
+  } else if (what === "published" && ID.test(id) && (body.media_id || body.youtube_id)) {
+    if ((body.media_id && !/^\d{5,30}$/.test(body.media_id)) || (body.youtube_id && !/^[\w-]{11}$/.test(body.youtube_id))) return json({ error: "id?" }, 400);
+    const posted = Object.fromEntries(Object.values(POSTED).filter((k) => body[k]).map((k) => [k, body[k]]));
+    const published = index.find((e) => e.id === id)?.published || new Date().toISOString();
+    if (!(await patch(env, id, { status: "published", ...posted, published }))) return json({ error: "not found" }, 404);
   } else return json({ error: "unknown" }, 404);
   return json({ ok: true });
 }
@@ -200,8 +196,9 @@ export async function storyBotApi(action, request, env, url) {
 // ------------------------------------------------------------------ panel side
 async function overview(env) {
   const index = await getIndex(env), last = lastPublished(index), season = await get(env, "story:season", null);
+  const places = await connected(env);
   const asked = last ? await poll(env, last).catch((e) => ({ voteError: e.message })) : {};
-  return { ...asked, last: last || null, ready: index.find((e) => e.status === "ready") || null,
+  return { ...asked, last: last || null, places, missing: last ? missing(last, places) : [], ready: index.find((e) => e.status === "ready") || null,
     toRecord: index.find((e) => e.status === "voice") || null, busy: await isBusy(env),
     status: await get(env, "story:status", null), episodes: [...index].reverse().slice(0, 40),
     season: season && { n: season.n, title: season.title } };

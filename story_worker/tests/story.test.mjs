@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { aiBotApi, WRITERS } from "../src/ai.js";
 import { PANEL_HTML } from "../src/panel.js";
 import { serveCover, storyBotApi, storyPanelApi } from "../src/story.js";
+import { socialPanelApi } from "../../worker/src/social.js";
 import { countVotes, resultOf, voteOf } from "../src/votes.js";
 
 const C = ["KAL", "KOŞ"];
@@ -67,13 +68,61 @@ test("the owner sees the votes and the next episode follows the picked decision"
   await withFetch((u) => (u.includes("dispatches") ? new Response(null, { status: 204 }) : Response.json(data)), async (runs) => {
     const seen = await (await storyPanelApi("story", new Request("https://x/"), env)).json();
     assert.deepEqual(seen.votes, { KAL: 0, KOŞ: 1 });
-    assert.deepEqual(seen.comments, [{ user: "a", text: "koş", vote: "KOŞ" }]);
+    assert.deepEqual(seen.comments, [{ user: "a", place: "Instagram", text: "koş", vote: "KOŞ" }]);
     assert.equal((await panel(env, "make", { choice: "UÇ" })).status, 409);
     assert.equal((await panel(env, "make", { choice: "KAL" })).status, 200);          // the owner may overrule
     assert.deepEqual(runs(), [{ mode: "make" }]);
     const { result } = await (await bot(env, "context")).json();
     assert.deepEqual([result.winner, result.byAudience], ["KAL", false]);
     assert.equal((await panel(env, "make", { choice: "KAL" })).status, 409);          // busy
+  });
+});
+
+const YT = { clientId: "c", clientSecret: "s", refresh: "r", channelId: "UCme", channel: "Karar Hattı" };
+const tube = (user, text, channel, at) => ({ id: user + at, snippet: { topLevelComment: { snippet: { authorDisplayName: user, authorChannelId: { value: channel }, textDisplay: text, publishedAt: at } } } });
+
+test("votes of Instagram and YouTube are added up", async () => {
+  const env = fakeEnv({ "auth:yt": YT, "story:index": [{ ...LIVE, youtube_id: "abcdefghijk" }] });
+  let instagramDown = false;
+  const reply = (u) => {
+    if (u.includes("oauth2")) return Response.json({ access_token: "t" });
+    if (u.includes("commentThreads")) return Response.json({ items: [tube("a", "KOŞ", "UCa", "3"), tube("b", "kal", "UCb", "4"), tube("Karar Hattı", "KAL ya da KOŞ?", "UCme", "1")] });
+    return instagramDown ? Response.json({ error: { message: "kapalı" } }, { status: 400 }) : Response.json({ data: [{ id: "2", username: "a", text: "koş", timestamp: "2" }] });
+  };
+  await withFetch(reply, async () => {
+    const look = async () => (await storyPanelApi("story", new Request("https://x/"), env)).json();
+    const all = await look();
+    assert.deepEqual([all.votes, all.voteWarning, all.missing], [{ KAL: 1, KOŞ: 2 }, null, []]);   // "a" may be two people
+    instagramDown = true;
+    const half = await look();
+    assert.deepEqual([half.votes, half.voteWarning], [{ KAL: 1, KOŞ: 1 }, "Instagram: kapalı"]);
+  });
+});
+
+test("an episode that is only on Instagram can be sent to YouTube later, once", async () => {
+  const env = fakeEnv({ "auth:yt": YT, "story:index": [LIVE] });
+  await withFetch(() => new Response(null, { status: 204 }), async (runs) => {
+    assert.equal((await panel(env, "share", { id: "s01e01" })).status, 200);
+    assert.deepEqual(runs(), [{ mode: "publish", id: "s01e01" }]);
+    assert.equal((await bot(env, "published", { youtube_id: "kısa" })).status, 400);
+    await bot(env, "published", { media_id: "77777", youtube_id: "abcdefghijk" });
+    await idle(env);
+    assert.equal((await panel(env, "share", { id: "s01e01" })).status, 409);
+    const [ep] = JSON.parse(env.store.get("story:index"));
+    assert.deepEqual([ep.media_id, ep.youtube_id], ["77777", "abcdefghijk"]);
+  });
+});
+
+test("only the Karar Hattı channel can be connected", async () => {
+  const env = { ...fakeEnv({ "auth:yt": { clientId: "c", clientSecret: "s" } }), YT_ONLY: "UCme" };
+  let channel = "UCmusic";
+  const back = () => socialPanelApi("oauth/youtube/callback", new Request("https://x/"), env, new URL("https://x/?code=1"));
+  await withFetch((u) => Response.json(u.includes("channels") ? { items: [{ id: channel, snippet: { title: "K" } }] } : { access_token: "t", refresh_token: "r" }), async () => {
+    assert.match(await (await back()).text(), /Yanlış kanal/);
+    assert.equal(JSON.parse(env.store.get("auth:yt")).refresh, undefined);
+    channel = "UCme";
+    assert.match(await (await back()).text(), /YouTube bağlandı/);
+    assert.equal(JSON.parse(env.store.get("auth:yt")).channelId, "UCme");
   });
 });
 

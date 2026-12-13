@@ -47,10 +47,10 @@ Elle tetikleme: Panel → **▶️ Üret** veya GitHub → Actions → *Daily re
 
 ## KARAR HATTI (ikinci bot) 📖
 Seyircinin yorumlarda verdiği kararla ilerleyen Türkçe hikâye serisi. Müzik botundan ayrı çalışır: kendi paneli
-(`karar-hatti-bot.<hesap>.workers.dev`, şifre aynı), kendi hafızası ve kendi Instagram hesabı vardır. **Zamanlayıcısı yoktur:**
+(`karar-hatti-bot.<hesap>.workers.dev`, şifre aynı), kendi hafızası, kendi Instagram hesabı (@karar.hatti) ve kendi YouTube kanalı (@kararhatti) vardır. **Zamanlayıcısı yoktur:**
 1. Panelde oyları ve yorumları gör, **"… ile devam et"** butonuyla kararı seç → bot devamını yazar.
 2. Bot metni verir; ElevenLabs'te seslendir, MP3'ü panele yükle, **Videoyu hazırla**'ya bas (abonelik anahtarı varsa bot sesi kendisi yapar). Video, kapak ve açıklama yaklaşık 30 dakikada hazır olur.
-3. Videoyu izle, **Paylaş**'a bas → Instagram'da yayınlanır. Basmadan hiçbir şey paylaşılmaz.
+3. Videoyu izle, **Paylaş**'a bas → bağlı olan yerlerde (Instagram ve YouTube Shorts) yayınlanır. Basmadan hiçbir şey paylaşılmaz. İki yerin oyları toplanır.
 
 | Klasör | Ne |
 |---|---|
