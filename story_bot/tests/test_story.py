@@ -18,7 +18,7 @@ import write_story as ws  # noqa: E402
 
 SEASON = json.loads((HERE / "seasons" / "s01.json").read_text(encoding="utf-8"))
 EP = {**json.loads((HERE / "episodes" / "s01e01.json").read_text(encoding="utf-8")), "id": "s01e01", "n": 1}
-SCRIPT = {**{k: EP[k] for k in ("title", "choices", "summary", "question", "like")},
+SCRIPT = {**{k: EP[k] for k in ("title", "choices", "summary", "like", "hook", "teaser", "tags")},
           "lines": [{k: v for k, v in ln.items() if k in ("who", "text", "card")} for ln in EP["lines"][:-1]]}
 BOARD = {"order": [ln["scene"] for ln in EP["lines"][:-1]], "scenes": EP["scenes"]}
 RESULT = {"winner": "KOŞ", "votes": {"KAL": 1, "KOŞ": 3}, "total": 4, "percent": 75, "byAudience": True}
@@ -47,7 +47,8 @@ class Story(unittest.TestCase):
             self.assertTrue((HERE / "episodes" / "s01e01" / f"{ln['scene']}.jpg").exists(), ln["scene"])
 
     def test_bad_scripts_are_sent_back(self):
-        for change, word in (({"choices": ["GİT", "GİTME"]}, "başlangıcı"), ({"choices": ["KAL"]}, "iki kelime"), ({"title": ""}, "title")):
+        for change, word in (({"choices": ["GİT", "GİTME"]}, "başlangıcı"), ({"choices": ["KAL"]}, "iki kelime"), ({"title": ""}, "title"),
+                             ({"teaser": ["Kısa."]}, "teaser"), ({"tags": ["#Gizem", "iki kelime"]}, "tags")):
             self.assertIn(word, " ".join(ws.check_script({**SCRIPT, **change}, SEASON["cast"])))
         self.assertIn("KONUŞ", " ".join(ws.check_script(SCRIPT, SEASON["cast"], ["KONUŞ", "KAPAT"])))
         bad = copy.deepcopy(SCRIPT)
@@ -141,13 +142,38 @@ class Make(unittest.TestCase):
             film.assert_not_called()
         saved = next(a[2] for a in calls if a[1] == "story/episode")
         self.assertEqual((saved["status"], [s["who"] for s in saved["scripts"]]), ("voice", ["n", "elif"]))
-        self.assertIn("Yalnız yaşıyorsun", saved["caption"])
+        self.assertTrue(saved["caption"].startswith("112'ye Kendi Evinden Çağrı Geldi | Karar Hattı 2\n\n"))
 
     def test_cover(self):
         page = cover.cover_page(EP)
         for part in ("ADRES", "1. BÖLÜM", "KAL", "KOŞ"):
             self.assertIn(part, page)
         self.assertEqual(cover.cover_scene({**EP, "cover": None}), "shadow")
+
+
+class Caption(unittest.TestCase):
+    def test_layout(self):
+        text = run.caption(EP)
+        for part in ("Sen olsan ne yapardın?\nYorumlara tek kelime yaz: KAL ya da KOŞ.", "2. bölüm yakında. Takip et, kaçırma.\n#gerilim #gizem"):
+            self.assertIn(part, text)
+        self.assertEqual(text.count("#"), 5)
+
+    def test_last_episode_of_a_season_asks_for_the_next_story(self):
+        text = run.caption({**EP, "last": True})
+        self.assertIn("Sıradaki hikâye hangisi olsun?", text)
+        self.assertNotIn("2. bölüm", text)
+
+    def refresh(self, **saved) -> list:
+        puts, old = [], {"id": "s01e01", "n": 1, "status": "ready", "asset": 7, "caption": "eski", "created": "x", "episode": {}, **saved}
+        with mock.patch.object(api, "call_json", lambda *a, **k: old), mock.patch.object(api, "call", lambda *a, **k: puts.append(a[2])):
+            run.captions()
+        return puts
+
+    def test_only_a_waiting_episode_gets_a_new_description(self):
+        new = self.refresh()[0]
+        self.assertEqual((new["asset"], new["status"], new["caption"]), (7, "ready", run.caption(EP)))
+        self.assertEqual(self.refresh(status="published"), [])
+        self.assertEqual(self.refresh(caption=run.caption(EP)), [])
 
 
 class Film(unittest.TestCase):

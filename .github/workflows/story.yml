@@ -4,7 +4,7 @@ name: Karar Hatti
 #   "… ile devam et" → make      (bölümü hazırlar, paylaşmaz)
 #   "Videoyu hazırla"  → film      (yüklenen sesle videoyu çıkarır, paylaşmaz)
 #   "Paylaş"          → publish   (hazır bölümü Instagram'da paylaşır)
-# Kod değişince: check (deneme videosu çıkarır, hiçbir şey paylaşmaz)
+# Kod değişince: check (deneme videosu çıkarır, bekleyen bölümün açıklamasını yeniler, hiçbir şey paylaşmaz)
 on:
   push:
     branches: [main]
@@ -60,6 +60,10 @@ jobs:
         run: |
           python -m unittest discover tests
           python tests/check_render.py
+
+      - name: Give a waiting hand-written episode its newest description
+        if: env.IN_MODE == 'check'
+        run: python run.py captions
 
       - name: Make the next episode
         id: make

@@ -3,6 +3,7 @@
   python run.py make            writes the next episode; with a voice it also makes the film (nothing is posted)
   python run.py film ID         makes the film from the recordings the owner uploaded
   python run.py publish ID      posts a finished episode to Instagram
+  python run.py captions        rewrites the description of hand-written episodes that still wait for Paylaş
 """
 import json
 import os
@@ -25,7 +26,7 @@ WORK = HERE / "work"
 HYPERFRAMES = "hyperframes@0.10.40"
 REPO = os.environ.get("GITHUB_REPOSITORY", "Elyasa7-web/reels-bot")
 SERIES = "KARAR HATTI"
-TAGS = "#kararhattı #hikaye #gerilim #gizem #korkuhikayeleri #interaktifhikaye #reels #keşfet"
+TAGS = ("hikaye", "interaktifhikaye", "kararhattı")         # plus two of the episode: Instagram counts at most 5
 SECONDS = (30, 175)
 
 
@@ -55,10 +56,17 @@ def next_episode(ctx: dict) -> tuple[dict, dict]:
 
 
 def caption(ep: dict) -> str:
-    a, b = ep["choices"]
-    return (f"{SERIES} | {ep['n']}. Bölüm: {ep['title']}\n\n{ep['question']}\n\n"
-            f"{a} ya da {b}? Yorumlara tek kelime yaz, hikâye oradan devam etsin.\n"
-            f"Devamını kaçırmamak için takip et.\n\nGörüntü ve ses yapay zekâ ile hazırlandı. Ses: elevenlabs.io\n\n{TAGS}")
+    """Headline, two short paragraphs, the vote, what comes next, five tags."""
+    (a, b), last = ep["choices"], ep.get("last")            # the last vote of a season picks the next story
+    ask, then = ("Sıradaki hikâye hangisi olsun?", "yeni hikâye o olur") if last else ("Sen olsan ne yapardın?", "hikâye oradan devam eder")
+    coming = "Yeni hikâye" if last else f"{ep['n'] + 1}. bölüm"
+    tags = " ".join(f"#{t}" for t in dict.fromkeys([*ep["tags"], *TAGS]))
+    return "\n\n".join([
+        f"{ep['hook']} | Karar Hattı {ep['n']}",
+        "\n".join(ep["teaser"]),
+        f"{ask}\nYorumlara tek kelime yaz: {a} ya da {b}.\nÇoğunluk hangisini yazarsa, {then}.",
+        f"{coming} yakında. Takip et, kaçırma.\n{tags}",
+        "Görüntü ve ses yapay zekâ ile hazırlandı. Ses: elevenlabs.io"])
 
 
 def first_comment(ep: dict) -> str:
@@ -205,10 +213,25 @@ def publish(ep_id: str) -> None:
     api.status(f"{ep['n']}. bölüm Instagram'da yayında.{note} Yorumlar gelince kararı buradan seç.")
 
 
+def captions() -> None:
+    for path in sorted((HERE / "episodes").glob("*.json")):
+        try:
+            saved = api.call_json("GET", "story/episode", id=path.stem)
+        except api.ApiError as e:
+            print(path.stem, e)                             # not made yet, or deleted in the panel
+            continue
+        meta = {k: v for k, v in saved.items() if k not in ("episode", "created")}
+        ep = {**json.loads(path.read_text(encoding="utf-8")), "id": saved["id"], "n": saved["n"]}
+        if saved["status"] == "published" or saved.get("caption") == caption(ep):
+            continue
+        api.call("PUT", "story/episode", {**meta, "caption": caption(ep), "episode": ep}, id=ep["id"])
+        print(path.stem, "new description")
+
+
 def main() -> None:
     try:
         mode, *rest = sys.argv[1:]
-        {"make": make, "film": film_from_uploads, "publish": publish}[mode](*rest)
+        {"make": make, "film": film_from_uploads, "publish": publish, "captions": captions}[mode](*rest)
     except Exception as e:
         text = str(e)
         if "daily free allocation" in text:

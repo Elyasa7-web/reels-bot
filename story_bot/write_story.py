@@ -78,9 +78,19 @@ def check_script(d: dict, cast: dict, fixed: list | None = None) -> list[str]:
         out += check_line(k, x, cast)
     if sum(1 for x in lines if x.get("card")) > 4:
         out.append("En fazla 4 card olabilir")
-    for key, most in (("title", 24), ("summary", 500), ("question", 120), ("like", 34)):
+    for key, most in (("title", 24), ("summary", 500), ("like", 34), ("hook", 60)):
         if not 2 <= len(str(d.get(key) or "")) <= most:
             out.append(f"{key} 2-{most} harf olmalı")
+    return out + check_teaser(d)
+
+
+def check_teaser(d: dict) -> list[str]:
+    """The texts of the Instagram description."""
+    teaser, tags, out = d.get("teaser"), d.get("tags"), []
+    if not isinstance(teaser, list) or len(teaser) != 2 or any(not isinstance(p, str) or not 30 <= len(p) <= 190 for p in teaser):
+        out.append("teaser 2 paragraf olmalı, her biri 30-190 harf")
+    if not isinstance(tags, list) or len(tags) != 2 or any(not re.fullmatch(r"[a-zçğıöşü]{3,20}", str(t)) for t in tags):
+        out.append("tags 2 etiket olmalı: küçük harf, boşluksuz, # işaretsiz")
     return out
 
 
@@ -134,7 +144,7 @@ Sona yakın iki satır iki seçeneğin bedelini anlatır. Son satır nefes kesen
 Tırnak işareti kullanma. 2 ya da 3 satıra "card" koy: ekranda büyük yazılacak 1-3 kelime; o satırın İLK cümlesi aynen o kelimelerdir.
 Sadece şu JSON'u ver:
 {{"title":"{plan['title']}","choices":["KAL","KOŞ"],"lines":[{{"who":"n","text":"..."}},{{"who":"n","text":"İkinci işaret. ...","card":"İKİNCİ İŞARET"}}],
-"summary":"bu bölümde ne oldu, 2-3 cümle","question":"açıklama yazısı için seyirciye hikâyedeki bir ayrıntıyı soran kısa soru","like":"hikâyeye bağlı, en fazla 5 kelimelik kibar beğeni isteği, ör. Elif için bir kalp bırak"}}"""
+"summary":"bu bölümde ne oldu, 2-3 cümle","hook":"Instagram açıklamasının başlığı: bu bölümün en çarpıcı olayı, en fazla 55 harf, ör. 112'ye Kendi Evinden Çağrı Geldi","teaser":["1-2 kısa cümle: sen neredesin, ne oldu","1-2 kısa cümle: iki seçeneği zorlaştıran şey ve merak, sonucu söyleme"],"tags":["konuya uygun tek kelime","bir tane daha"],"like":"hikâyeye bağlı, en fazla 5 kelimelik kibar beğeni isteği, ör. Elif için bir kalp bırak"}}"""
 
 
 def write_script(season: dict, k: int, episodes: list, result: dict) -> dict:
@@ -178,7 +188,7 @@ def assemble(script: dict, board: dict, season: dict, last: bool) -> dict:
         scenes[name] = {"p": s["p"], "cast": s.get("cast", []), "rain": s.get("rain") is True,
                         **({"sound": s["sound"]} if s.get("sound") in SOUNDS else {})}
     return {"season": season["n"], "clock": season["clock"], "style": STYLE, "lines": lines, "scenes": scenes,
-            **{k: script[k] for k in ("title", "choices", "summary", "question", "like")}}
+            **{k: script[k] for k in ("title", "choices", "summary", "like", "hook", "teaser", "tags")}, "last": last}
 
 
 def write_episode(season: dict, k: int, episodes: list, result: dict) -> dict:

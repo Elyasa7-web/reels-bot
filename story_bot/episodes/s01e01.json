@@ -8,7 +8,15 @@
   "KOŞ"
  ],
  "summary": "Sen 112 operatörüsün. Saat 03:17'de kendi evinden çağrı geldi ama sen yalnız yaşıyorsun. Küçük bir kız arka odada yatağın altında saklanıyor, evde biri olduğunu söylüyor. Ekip 14 dakika, evin 4 dakika uzakta. Kız en son odadaki kişinin yatağın altına baktığını söyledi. Adını henüz sormadın.",
- "question": "Yalnız yaşıyorsun. Peki evindeki kız kim?",
+ "hook": "112'ye Kendi Evinden Çağrı Geldi",
+ "teaser": [
+  "Saat 03:17. 112'de nöbettesin ve arayan adres senin evin. Ama sen yalnız yaşıyorsun.",
+  "Telefonda küçük bir kız var, yatağın altında saklanıyor. Ekip 14 dakika uzakta, sen 4 dakika. Ve o odada biri daha var."
+ ],
+ "tags": [
+  "gerilim",
+  "gizem"
+ ],
  "like": "Kız için bir kalp bırak",
  "lines": [
   {
