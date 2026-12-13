@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { aiBotApi, WRITERS } from "../src/ai.js";
 import { PANEL_HTML } from "../src/panel.js";
-import { storyBotApi, storyPanelApi } from "../src/story.js";
+import { serveCover, storyBotApi, storyPanelApi } from "../src/story.js";
 import { countVotes, resultOf, voteOf } from "../src/votes.js";
 
 const C = ["KAL", "KOŞ"];
@@ -77,12 +77,35 @@ test("the owner sees the votes and the next episode follows the picked decision"
   });
 });
 
-test("no voice key: nothing is started", async () => {
+test("without a voice key the owner uploads the recordings", async () => {
   const env = fakeEnv({ "auth:elevenlabs_key": "" });
+  const upload = (who, bytes) => storyPanelApi("story/audio", new Request("https://x/", { method: "POST", body: bytes }), env, new URL("https://x/?id=s01e02&who=" + who));
+  const mp3 = new Uint8Array(5000).fill(1); mp3.set([0x49, 0x44, 0x33]);
   await withFetch(() => new Response(null, { status: 204 }), async (runs) => {
-    assert.match((await (await panel(env, "make", {})).json()).error, /ElevenLabs/);
-    assert.deepEqual(runs(), []);
+    assert.equal((await (await bot(env, "context")).json()).voice, false);
+    await bot(env, "episode", { ...EP, n: 2, status: "voice", scripts: [{ who: "n", voice: "Emin", text: "a" }, { who: "elif", voice: "Mochi", text: "b" }], episode: {} }, "s01e02");
+    assert.equal((await panel(env, "share", { id: "s01e02" })).status, 409);          // no film yet
+    assert.equal((await panel(env, "make", { choice: "KAL" })).status, 409);
+    assert.equal((await upload("n", new Uint8Array(5000))).status, 409);              // not an MP3
+    assert.equal((await upload("baska", mp3)).status, 409);
+    assert.equal((await upload("n", mp3)).status, 200);
+    assert.equal((await panel(env, "film", { id: "s01e02" })).status, 409);           // one is missing
+    assert.equal((await upload("elif", mp3)).status, 200);
+    assert.equal((await panel(env, "film", { id: "s01e02" })).status, 200);
+    assert.deepEqual(runs(), [{ mode: "film", id: "s01e02" }]);
+    const back = await storyBotApi("story/audio", new Request("https://x/"), env, new URL("https://x/?id=s01e02&who=elif"));
+    assert.equal((await back.arrayBuffer()).byteLength, 5000);
+    await idle(env);
+    assert.equal((await panel(env, "delete", { id: "s01e02" })).status, 200);
+    assert.deepEqual([...env.store.keys()].filter((k) => k.includes("s01e02")), []);
   });
+});
+
+test("the cover is served to Instagram", async () => {
+  const env = fakeEnv();
+  assert.equal((await serveCover(env, "s01e01")).status, 404);
+  await storyBotApi("story/cover", new Request("https://x/", { method: "PUT", body: new Uint8Array(9) }), env, url("s01e01"));
+  assert.equal((await serveCover(env, "s01e01")).headers.get("content-type"), "image/jpeg");
 });
 
 test("the next writer is used when one fails", async () => {

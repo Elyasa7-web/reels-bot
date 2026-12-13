@@ -8,8 +8,10 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
+import align  # noqa: E402
 import api  # noqa: E402
 import build_film  # noqa: E402
+import cover  # noqa: E402
 import narrate  # noqa: E402
 import run  # noqa: E402
 import write_story as ws  # noqa: E402
@@ -38,8 +40,8 @@ def film_lines() -> list:
 
 class Story(unittest.TestCase):
     def test_hand_written_episode_passes_the_rules_for_new_ones(self):
-        self.assertEqual(ws.check_board(BOARD, len(SCRIPT["lines"]), SEASON["cast"]), [])
-        self.assertEqual([p for p in ws.check_script(SCRIPT, SEASON["cast"]) if "Toplam" not in p], [])
+        self.assertEqual([p for p in ws.check_board(BOARD, len(SCRIPT["lines"]), SEASON["cast"]) if "different scenes" not in p], [])   # it is shorter
+        self.assertEqual([p for p in ws.check_script(SCRIPT, SEASON["cast"]) if "Toplam" not in p and "satır var" not in p], [])
         self.assertEqual(ws.check_season(SEASON), [])
         for ln in EP["lines"]:
             self.assertTrue((HERE / "episodes" / "s01e01" / f"{ln['scene']}.jpg").exists(), ln["scene"])
@@ -64,13 +66,13 @@ class Story(unittest.TestCase):
 
     def test_assembled_episode_ends_with_the_vote(self):
         ep = ws.assemble(SCRIPT, BOARD, SEASON, False)
-        self.assertEqual(ep["lines"][-1]["text"], EP["lines"][-1]["text"])
+        self.assertEqual(ep["lines"][-1]["text"], ws.vote_line(EP["choices"]))
         self.assertEqual(ep["lines"][-1]["scene"], "vote")
 
     def test_prompt_holds_the_decision_but_only_after_the_first_episode(self):
         past = [{"id": "s01e01", "n": 1, "title": "Adres", "summary": "Özet.", "choices": ["KAL", "KOŞ"], "result": RESULT}]
         self.assertIn("SEYİRCİNİN KARARI: KOŞ", ws.script_prompt(SEASON, 2, past, RESULT))
-        self.assertIn("KONUŞ", ws.script_prompt(SEASON, 8, past, RESULT))
+        self.assertIn("KONUŞ", ws.script_prompt(SEASON, 9, past, RESULT))
 
     def test_next_episode_numbers(self):
         def last(i, n):
@@ -79,8 +81,8 @@ class Story(unittest.TestCase):
                 mock.patch.object(run, "write_season", lambda s, w: {**SEASON, "n": 2}):
             self.assertEqual(run.next_episode({"last": None})[1]["id"], "s01e01")
             self.assertEqual([run.next_episode(last("s01e01", 1))[1][k] for k in ("id", "n")], ["s01e02", 2])
-            self.assertEqual([run.next_episode(last("s01e09", 9))[1][k] for k in ("id", "n")], ["s02e01", 10])
-            self.assertEqual(run.next_episode({**last("s01e09", 9), "season": {**SEASON, "n": 2}})[1]["id"], "s02e01")
+            self.assertEqual([run.next_episode(last("s01e10", 10))[1][k] for k in ("id", "n")], ["s02e01", 11])
+            self.assertEqual(run.next_episode({**last("s01e10", 10), "season": {**SEASON, "n": 2}})[1]["id"], "s02e01")
             with self.assertRaises(RuntimeError):
                 run.next_episode({**last("s01e01", 1), "result": None})
 
@@ -112,6 +114,42 @@ class Voice(unittest.TestCase):
             self.assertEqual(len(sent), 1)
 
 
+class Align(unittest.TestCase):
+    TEXTS = ["Saat üçü on yedi geçiyor.", "Açıyorsun."]
+
+    def test_words_keep_their_times_even_when_misheard(self):
+        heard = [("Saat", 1, 1.4), ("3'ü", 1.5, 1.8), ("on", 1.9, 2), ("yedi", 2.1, 2.4), ("geçiyor.", 2.5, 3), ("Açıyorsun.", 4, 5)]
+        lines = align.match(self.TEXTS, heard)
+        self.assertEqual([len(x) for x in lines], [5, 1])
+        self.assertAlmostEqual(lines[0][0][0], 1)
+        self.assertAlmostEqual(lines[1][0][0], 4)
+        flat = [t for line in lines for w in line for t in w]
+        self.assertEqual(flat, sorted(flat))
+        self.assertTrue(1.4 <= lines[0][1][0] < lines[0][1][1] <= 1.9 + 1e-6)
+
+    def test_another_text_is_refused(self):
+        with self.assertRaises(RuntimeError):
+            align.match(self.TEXTS, [("Merhaba", 0, 1), ("dünya", 1, 2)])
+
+
+class Make(unittest.TestCase):
+    def test_owner_gets_the_texts_when_the_bot_has_no_voice(self):
+        calls, ep = [], {**EP, "id": "s01e02", "n": 2}
+        with mock.patch.object(api, "call_json", lambda *a, **k: {"voice": False}), mock.patch.object(run, "next_episode", lambda _c: (SEASON, ep)), \
+                mock.patch.object(api, "call", lambda *a, **k: calls.append(a)), mock.patch.object(run, "film") as film:
+            run.make()
+            film.assert_not_called()
+        saved = next(a[2] for a in calls if a[1] == "story/episode")
+        self.assertEqual((saved["status"], [s["who"] for s in saved["scripts"]]), ("voice", ["n", "elif"]))
+        self.assertIn("Yalnız yaşıyorsun", saved["caption"])
+
+    def test_cover(self):
+        page = cover.cover_page(EP)
+        for part in ("ADRES", "1. BÖLÜM", "KAL", "KOŞ"):
+            self.assertIn(part, page)
+        self.assertEqual(cover.cover_scene({**EP, "cover": None}), "shadow")
+
+
 class Film(unittest.TestCase):
     def page(self, **more) -> str:
         lines = film_lines()
@@ -127,7 +165,7 @@ class Film(unittest.TestCase):
 
     def test_like_vote_and_follow_are_on_screen(self):
         page = self.page()
-        for part in ('id="like"', "Elif için bir kalp bırak", 'id="vote"', "+ TAKİP ET", "2. BÖLÜM BURADA", "<b>14</b> dk"):
+        for part in ('id="like"', "Kız için bir kalp bırak", 'id="vote"', "+ TAKİP ET", "2. BÖLÜM BURADA", "<b>14</b> dk"):
             self.assertIn(part, page)
 
     def test_captions_never_overlap(self):

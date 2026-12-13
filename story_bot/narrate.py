@@ -1,4 +1,7 @@
-"""Voices of an episode from ElevenLabs, with the time of every word.
+"""Voices of an episode, with the time of every word.
+
+With a working ElevenLabs key the bot records by itself (narrate). Otherwise the owner makes
+the recordings on elevenlabs.io and uploads them in the panel (scripts, from_uploads).
 
 Every speaker is recorded in ONE request, so the tone stays the same from line to
 line; the recording is then cut into lines with the character times that come back.
@@ -8,12 +11,13 @@ import json
 import re
 from pathlib import Path
 
+import align
 import api
 
 # "Emin Efendi - Storyteller": deep, calm, made for dark stories
-NARRATOR = {"voice": "2olWvHmrPO1obgZX9ivZ", "tag": "[ominous, slow] "}
-CHILD = {"voice": "kIC4kfVqgGXGVwgAx81Z", "tag": "[childlike voice] [whispers] "}
-ADULT = {"voice": "EuXxf1RPMiSQu5kjqwZR", "tag": "[whispers] "}
+NARRATOR = {"name": "Emin Efendi - Storyteller", "voice": "2olWvHmrPO1obgZX9ivZ", "tag": "[ominous, slow] "}
+CHILD = {"name": "Mochi", "voice": "kIC4kfVqgGXGVwgAx81Z", "tag": "[childlike voice] [whispers] "}
+ADULT = {"name": "Mehmet Arpali - Documentary TR", "voice": "EuXxf1RPMiSQu5kjqwZR", "tag": "[whispers] "}
 MODELS = ("eleven_v4", "eleven_multilingual_v2")           # the second one if the plan doesn't have the first
 TAGS = {"eleven_v4"}                                       # only this one understands [tags]
 SETTINGS = {"stability": 0.5, "similarity_boost": 0.8}
@@ -42,6 +46,11 @@ def cut(texts: list[str], starts: list[int], align: dict) -> list[dict]:
     if len(a) != starts[-1] + len(texts[-1]):
         raise ValueError(f"{len(a)} character times for {starts[-1] + len(texts[-1])} characters")
     lines = [[[a[s + m.start()], b[s + m.end() - 1]] for m in re.finditer(r"\S+", t)] for s, t in zip(starts, texts)]
+    return segments(lines)
+
+
+def segments(lines: list[list[list[float]]]) -> list[dict]:
+    """Word times per line → the piece of the recording that belongs to each line."""
     out = []
     for k, words in enumerate(lines):
         before = lines[k - 1][-1][1] if k else 0.0
@@ -64,14 +73,36 @@ def record(texts: list[str], who: dict) -> tuple[bytes, list[dict]]:
     raise error
 
 
+def speakers(ep: dict) -> dict[str, list[str]]:
+    return {who: [ln["text"] for ln in ep["lines"] if ln["who"] == who] for who in dict.fromkeys(ln["who"] for ln in ep["lines"])}
+
+
+def scripts(ep: dict, cast: dict) -> list[dict]:
+    """What the owner copies to elevenlabs.io: one text per speaker."""
+    chosen = {who: voice_of(who, cast) for who in speakers(ep)}
+    return [{"who": who, "voice": chosen[who]["name"], "text": script(texts, chosen[who]["tag"])[0]} for who, texts in speakers(ep).items()]
+
+
 def narrate(ep: dict, cast: dict, out: Path) -> None:
+    write_voice(ep, out, lambda who, texts: record(texts, voice_of(who, cast)))
+
+
+def from_uploads(ep: dict, out: Path) -> None:
+    def uploaded(who: str, texts: list[str]) -> tuple[bytes, list[dict]]:
+        audio = api.call("GET", "story/audio", id=ep["id"], who=who)
+        path = out / f"{who}.mp3"
+        path.write_bytes(audio)
+        return audio, segments(align.match(texts, align.hear(path)))
+    write_voice(ep, out, uploaded)
+
+
+def write_voice(ep: dict, out: Path, source) -> None:
     """Writes <who>.mp3 and voice.json: one {file, from, to, words} per line."""
     out.mkdir(parents=True, exist_ok=True)
     voice = [None] * len(ep["lines"])
-    for who in dict.fromkeys(ln["who"] for ln in ep["lines"]):
-        idx = [i for i, ln in enumerate(ep["lines"]) if ln["who"] == who]
-        audio, segs = record([ep["lines"][i]["text"] for i in idx], voice_of(who, cast))
+    for who, texts in speakers(ep).items():
+        audio, segs = source(who, texts)
         (out / f"{who}.mp3").write_bytes(audio)
-        for i, seg in zip(idx, segs):
+        for i, seg in zip([i for i, ln in enumerate(ep["lines"]) if ln["who"] == who], segs):
             voice[i] = {"file": f"{who}.mp3", **seg}
     (out / "voice.json").write_text(json.dumps(voice), encoding="utf-8")

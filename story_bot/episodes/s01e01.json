@@ -2,13 +2,14 @@
  "season": 1,
  "clock": "03:17",
  "title": "Adres",
+ "cover": "girl",
  "choices": [
   "KAL",
   "KOŞ"
  ],
- "summary": "Kendi evinden gelen çağrıyı açtın. Arayan 20 yıl önce kaybolan kardeşin Elif. Yatağın altında saklanıyor, odada siyah botlu, bir bağcığı kırmızı biri var. Aynı botlar senin ayağında. Elif'in aradığı hat 20 yıl önce kesilmiş.",
- "question": "Botları fark eden oldu mu? Sence odadaki kim?",
- "like": "Elif için bir kalp bırak",
+ "summary": "Sen 112 operatörüsün. Saat 03:17'de kendi evinden çağrı geldi ama sen yalnız yaşıyorsun. Küçük bir kız arka odada yatağın altında saklanıyor, evde biri olduğunu söylüyor. Ekip 14 dakika, evin 4 dakika uzakta. Kız en son odadaki kişinin yatağın altına baktığını söyledi. Adını henüz sormadın.",
+ "question": "Yalnız yaşıyorsun. Peki evindeki kız kim?",
+ "like": "Kız için bir kalp bırak",
  "lines": [
   {
    "who": "n",
@@ -43,8 +44,7 @@
   {
    "who": "n",
    "scene": "patrol",
-   "card": "BİRİNCİ SORUN",
-   "text": "Birinci sorun. En yakın ekip 14 dakika uzakta. Evin ise 4 dakika.",
+   "text": "En yakın ekip 14 dakika uzakta. Evin ise 4 dakika.",
    "stats": [
     {
      "value": "14",
@@ -59,69 +59,6 @@
    ]
   },
   {
-   "who": "n",
-   "scene": "board",
-   "card": "İKİNCİ SORUN",
-   "text": "İkinci sorun. Bu masadan kalkarsan, bu gece arayan hiç kimseye cevap veren olmayacak."
-  },
-  {
-   "who": "n",
-   "scene": "answer2",
-   "text": "Kıza adını soruyorsun."
-  },
-  {
-   "who": "elif",
-   "scene": "girl2",
-   "text": "Elif."
-  },
-  {
-   "who": "n",
-   "scene": "keyboard",
-   "text": "Parmakların donuyor."
-  },
-  {
-   "who": "n",
-   "scene": "photo",
-   "text": "Kardeşinin adı Elif'ti. 8 yaşındaydı."
-  },
-  {
-   "who": "n",
-   "scene": "bedroom",
-   "text": "20 yıl önce, tam bu gece, o evden, o odadan kayboldu. Ona sen bakacaktın."
-  },
-  {
-   "who": "n",
-   "scene": "answer",
-   "card": "ÜÇÜNCÜ SORUN",
-   "text": "Üçüncü sorun. Ne gördüğünü soruyorsun."
-  },
-  {
-   "who": "elif",
-   "scene": "boots",
-   "text": "Siyah botlar... birinin bağcığı kırmızı."
-  },
-  {
-   "who": "n",
-   "scene": "myboots",
-   "text": "Aşağı bakıyorsun. Siyah botlar. Birinin bağcığı kırmızı."
-  },
-  {
-   "who": "n",
-   "scene": "cord",
-   "card": "GÖREMEDİĞİN ŞEY",
-   "text": "Ve işte göremediğin şey. Elif'in aradığı hat, 20 yıl önce kesilmişti."
-  },
-  {
-   "who": "n",
-   "scene": "stay",
-   "text": "Kalabilirsin. Onu konuşturur, o gece ne olduğunu sonunda öğrenirsin. Ama odadaki her kimse, ona yaklaşıyor."
-  },
-  {
-   "who": "n",
-   "scene": "go",
-   "text": "Ya da koşarsın. 4 dakikada o kapıdasın. Ama telefonu kapattığın an, sesini bir daha hiç duyamayabilirsin."
-  },
-  {
    "who": "elif",
    "scene": "shadow",
    "text": "Yatağın altına bakıyor."
@@ -129,7 +66,7 @@
   {
    "who": "n",
    "scene": "vote",
-   "text": "Yorumlara tek kelime yaz. Kal, ya da koş. Takip et, devamını çoğunluk belirleyecek."
+   "text": "Yorumlara tek kelime yaz. Kal, ya da koş. Takip et."
   }
  ],
  "style": "Graphic novel illustration, bold black ink outlines, deep navy shadows, muted teal midtones, a single warm amber light source, halftone print texture, film grain, cinematic vertical composition with the subject in the middle of the frame, clean surfaces without any lettering.",
@@ -155,53 +92,6 @@
   },
   "patrol": {
    "p": "A single police car drives away along an empty highway through a dark forest at night in heavy rain, seen from high above and behind, tiny in the huge dark landscape, its headlights amber, its roof light bar off.",
-   "rain": true
-  },
-  "board": {
-   "p": "An empty office chair turned away from a desk in a dark emergency control room. On the desk a telephone switchboard with dozens of small round amber lights, all of them glowing. Nobody is in the room. Rain on the window."
-  },
-  "answer2": {
-   "p": "Close-up of the dispatcher, an adult with short messy dark hair, a black headset and a charcoal hooded sweatshirt, seen from the front and slightly below, leaning toward the glowing monitor, lips slightly open, worried eyes, teal light on the face, darkness behind.",
-   "cast": [
-    "operator"
-   ],
-   "sound": "klavye"
-  },
-  "girl2": {
-   "p": "Extreme close-up of the girl's eyes in the dark under the bed, wet with tears, reflecting a thin strip of amber light, strands of light brown hair over her face, the beige telephone receiver against her cheek.",
-   "cast": [
-    "elif"
-   ],
-   "sound": "vurus"
-  },
-  "keyboard": {
-   "p": "Close-up from above of two adult hands in charcoal hoodie sleeves frozen in the air just above a dark computer keyboard, fingers spread and tense, cold teal light from a monitor."
-  },
-  "photo": {
-   "p": "An old framed photograph standing on a dusty wooden shelf in the dark, filling most of the picture. Inside the frame, two children stand side by side in front of a wooden house: a smiling eight year old girl with long light brown hair in a yellow raincoat, and a taller teenage boy with short messy dark hair. A crack runs across the glass. Warm amber lamp light."
-  },
-  "bedroom": {
-   "p": "An abandoned child's bedroom at night. An old wooden bed with an empty mattress, one window wide open with white curtains blowing inward, rain on the floorboards, a small yellow raincoat lying on the floor. Moonlight, no people."
-  },
-  "boots": {
-   "p": "View from under a bed at floor level, the dark underside of the bed frame fills the top of the picture. Two heavy black leather boots stand on wet wooden floorboards very close. The left boot has bright red laces, the right boot has black laces. Amber light from an open door behind the boots casts long shadows."
-  },
-  "myboots": {
-   "p": "First person view looking straight down at your own feet standing on a wet office carpet under a desk, dark blue jeans. Two heavy black leather boots seen from above. The left boot is tied with bright red laces, the right boot is tied with black laces. Cold teal light, small water puddle around the boots.",
-   "sound": "vurus"
-  },
-  "cord": {
-   "p": "Extreme close-up of the end of an old beige telephone cable lying on a dusty wooden floor, cut clean through, frayed bare copper wires sticking out, connected to nothing. Out of focus behind it stands an old beige rotary telephone covered in dust and cobwebs. Amber light from the side.",
-   "sound": "vurus"
-  },
-  "stay": {
-   "p": "the dispatcher, an adult with short messy dark hair, a black headset and a charcoal hooded sweatshirt sits hunched very close to a single glowing monitor, both hands holding the headset tight, alone in total darkness, intense face lit teal.",
-   "cast": [
-    "operator"
-   ]
-  },
-  "go": {
-   "p": "A person with short messy dark hair in a charcoal hooded sweatshirt runs away from the viewer through heavy rain at night across a parking lot toward a parked old car with glowing amber headlights, car keys in one hand. An open lit office door throws amber light on the wet ground. Dynamic low angle, splashing puddles.",
    "rain": true
   },
   "shadow": {

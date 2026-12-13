@@ -203,10 +203,11 @@ def mix(ep: dict, lines: list, shots: list, total: float, sfx: Path, dst: Path) 
 
 # ------------------------------------------------------------------ page
 def quiet_line(lines: list) -> dict | None:
-    """A line around the middle without card, numbers or caller: room for the like request."""
+    """A long enough line around the middle without card, numbers or caller: room for the like request."""
     end = lines[-1]["start"]
     free = [ln for k, ln in enumerate(lines[:-1]) if k and ln["who"] == "n" and not ln.get("card") and not ln.get("stats")
-            and 0.35 * end < ln["start"] < 0.75 * end and not any(x.get("card") for x in lines[k + 1:k + 2])]
+            and 0.35 * end < ln["start"] < 0.75 * end and ln["end"] - ln["start"] > LIKE - 0.8
+            and not any(x.get("card") for x in lines[k + 1:k + 2])]
     return min(free, key=lambda ln: abs(ln["start"] - 0.55 * end), default=None)
 
 

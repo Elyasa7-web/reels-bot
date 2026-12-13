@@ -1,6 +1,7 @@
 """One job of the story bot, started by a button in the panel (GitHub Actions: story.yml).
 
-  python run.py make            writes, records, draws and renders the next episode (nothing is posted)
+  python run.py make            writes the next episode; with a voice it also makes the film (nothing is posted)
+  python run.py film ID         makes the film from the recordings the owner uploaded
   python run.py publish ID      posts a finished episode to Instagram
 """
 import json
@@ -14,8 +15,9 @@ from pathlib import Path
 
 import api
 from build_film import build
+from cover import write_cover
 from draw_scenes import cast_pictures, draw_all
-from narrate import narrate
+from narrate import from_uploads, narrate, scripts
 from write_story import write_episode, write_season
 
 HERE = Path(__file__).resolve().parent
@@ -24,7 +26,7 @@ HYPERFRAMES = "hyperframes@0.10.40"
 REPO = os.environ.get("GITHUB_REPOSITORY", "Elyasa7-web/reels-bot")
 SERIES = "KARAR HATTI"
 TAGS = "#kararhattı #hikaye #gerilim #gizem #korkuhikayeleri #interaktifhikaye #reels #keşfet"
-SECONDS = (40, 175)
+SECONDS = (30, 175)
 
 
 def sh(*cmd: str) -> str:
@@ -56,22 +58,34 @@ def caption(ep: dict) -> str:
     a, b = ep["choices"]
     return (f"{SERIES} | {ep['n']}. Bölüm: {ep['title']}\n\n{ep['question']}\n\n"
             f"{a} ya da {b}? Yorumlara tek kelime yaz, hikâye oradan devam etsin.\n"
-            f"Devamını kaçırmamak için takip et.\n\nGörüntü ve ses yapay zekâ ile hazırlandı.\n\n{TAGS}")
+            f"Devamını kaçırmamak için takip et.\n\nGörüntü ve ses yapay zekâ ile hazırlandı. Ses: elevenlabs.io\n\n{TAGS}")
 
 
 def first_comment(ep: dict) -> str:
     return f"{ep['choices'][0]} ya da {ep['choices'][1]}? Tek kelimeyle yaz, kişi başı bir oy 👇"
 
 
+def hyperframes(project: Path) -> Path:
+    (project / "meta.json").write_text('{"id":"story","name":"story"}')
+    (project / "hyperframes.json").write_text('{"paths":{"assets":"assets"}}')
+    subprocess.run([shutil.which("npx"), "--yes", HYPERFRAMES, "render", "--fps", "30", "-o", "raw.mp4"], cwd=project, check=True)
+    return project / "raw.mp4"
+
+
+def render_cover(ep: dict, pictures: Path) -> Path:
+    project, out = WORK / "cover", WORK / f"{ep['id']}.jpg"
+    write_cover(ep, pictures, project)
+    sh("ffmpeg", "-v", "error", "-y", "-ss", "0.5", "-i", str(hyperframes(project)), "-frames:v", "1", "-q:v", "2", str(out))
+    return out
+
+
 def render(ep: dict, pictures: Path, voice: Path) -> Path:
     project = WORK / "film"
     shutil.copytree(pictures, project / "assets" / "v", dirs_exist_ok=True)
-    (project / "meta.json").write_text('{"id":"story","name":"story"}')
-    (project / "hyperframes.json").write_text('{"paths":{"assets":"assets"}}')
     build(ep, voice, HERE / "sfx", project)
-    subprocess.run([shutil.which("npx"), "--yes", HYPERFRAMES, "render", "--fps", "30", "-o", "raw.mp4"], cwd=project, check=True)
+    raw = hyperframes(project)
     out = WORK / f"{ep['id']}.mp4"
-    sh("ffmpeg", "-v", "error", "-y", "-i", str(project / "raw.mp4"), "-c:v", "libx264", "-preset", "slow", "-crf", "23", "-maxrate", "6M",
+    sh("ffmpeg", "-v", "error", "-y", "-i", str(raw), "-c:v", "libx264", "-preset", "slow", "-crf", "23", "-maxrate", "6M",
        "-bufsize", "12M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out))
     return out
 
@@ -92,26 +106,65 @@ def upload(ep: dict, video: Path) -> int:
     return int(sh("gh", "api", f"repos/{REPO}/releases/tags/{tag}", "--jq", ".assets[0].id"))
 
 
+def save(ep: dict, **more) -> None:
+    meta = {k: ep[k] for k in ("id", "n", "title", "choices", "summary")}
+    api.call("PUT", "story/episode", {**meta, **more, "caption": caption(ep), "episode": ep}, id=ep["id"])
+
+
+def get_voice(ep: dict, season: dict, has_key: bool) -> bool:
+    """False: the owner has to record this one on elevenlabs.io."""
+    ready = HERE / "episodes" / ep["id"]
+    if (ready / "voice.json").exists():                     # recorded by hand
+        shutil.copytree(ready, WORK / "voice", ignore=shutil.ignore_patterns("*.jpg"))
+        return True
+    if not has_key:
+        return False
+    api.status(f"{ep['n']}. bölüm seslendiriliyor…", busy=True)
+    try:
+        narrate(ep, season["cast"], WORK / "voice")
+        return True
+    except api.ApiError as e:                               # e.g. the free plan doesn't give library voices to bots
+        print("voice:", e)
+        return False
+
+
 def make() -> None:
     shutil.rmtree(WORK, ignore_errors=True)
     ctx = api.call_json("GET", "story/context")
-    api.status("Hikâye yazılıyor… (1/4)", busy=True)
+    api.status("Hikâye yazılıyor…", busy=True)
     season, ep = next_episode(ctx)
-    n = ep["n"]
-    api.status(f"{n}. bölüm seslendiriliyor… (2/4)", busy=True)
-    narrate(ep, season["cast"], WORK / "voice")
-    api.status(f"{n}. bölümün resimleri çiziliyor… (3/4)", busy=True)
-    ready, pictures = HERE / "episodes" / ep["id"], WORK / "pictures"
+    if get_voice(ep, season, bool(ctx.get("voice"))):
+        film(ep, season)
+        return
+    save(ep, status="voice", scripts=scripts(ep, season["cast"]))
+    api.status(f"{ep['n']}. bölüm yazıldı. Şimdi sıra sende: metni seslendirip yükle.")
+
+
+def film_from_uploads(ep_id: str) -> None:
+    shutil.rmtree(WORK, ignore_errors=True)
+    saved = api.call_json("GET", "story/episode", id=ep_id)
+    if saved["status"] != "voice":
+        raise RuntimeError("Bu bölüm ses beklemiyor.")
+    ep = saved["episode"]
+    api.status(f"{ep['n']}. bölümün sesi yazıyla eşleştiriliyor…", busy=True)
+    from_uploads(ep, WORK / "voice")
+    film(ep, api.call_json("GET", "story/context")["season"])
+
+
+def film(ep: dict, season: dict) -> None:
+    """Pictures + voice → the finished film and its cover, which then wait for Paylaş."""
+    n, ready, pictures = ep["n"], HERE / "episodes" / ep["id"], WORK / "pictures"
+    api.status(f"{n}. bölümün resimleri çiziliyor…", busy=True)
     if ready.is_dir():                                      # pictures that were made by hand
-        pictures = ready
-        cast_pictures(season, ep["style"])
+        shutil.copytree(ready, pictures, ignore=shutil.ignore_patterns("*.mp3", "*.json"))
     else:
         draw_all(ep, season, pictures)
-    api.status(f"{n}. bölümün videosu hazırlanıyor… (4/4)", busy=True)
+    api.status(f"{n}. bölümün videosu ve kapağı hazırlanıyor…", busy=True)
+    cover = render_cover(ep, pictures)
     video = render(ep, pictures, WORK / "voice")
     seconds = check_video(video)
-    meta = {k: ep[k] for k in ("id", "n", "title", "choices", "summary")}
-    api.call("PUT", "story/episode", {**meta, "asset": upload(ep, video), "caption": caption(ep), "seconds": round(seconds), "episode": ep}, id=ep["id"])
+    api.call("PUT", "story/cover", cover.read_bytes(), "image/jpeg", id=ep["id"])
+    save(ep, status="ready", asset=upload(ep, video), seconds=round(seconds))
     api.status(f"{n}. bölüm hazır. İzle, beğenirsen Paylaş'a bas.")
 
 
@@ -120,7 +173,7 @@ def post(ep: dict) -> str:
     url = f"{api.worker_url()}/pub/v/{int(ep['asset'])}.mp4"
     with urllib.request.urlopen(urllib.request.Request(url, headers={"Range": "bytes=0-99", "User-Agent": "story-bot"}), timeout=60) as r:
         r.read()                                            # Instagram must be able to open it
-    made = api.call_json("POST", "social/ig-create", {"video_url": url, "caption": ep["caption"], "thumb_offset": 1200})
+    made = api.call_json("POST", "social/ig-create", {"video_url": url, "caption": ep["caption"], "cover_url": f"{api.worker_url()}/pub/c/{ep['id']}.jpg"})
     if not made.get("id"):
         raise RuntimeError("Instagram hesabı bağlı değil.")
     for _ in range(60):
@@ -154,7 +207,8 @@ def publish(ep_id: str) -> None:
 
 def main() -> None:
     try:
-        make() if sys.argv[1] == "make" else publish(sys.argv[2])
+        mode, *rest = sys.argv[1:]
+        {"make": make, "film": film_from_uploads, "publish": publish}[mode](*rest)
     except Exception as e:
         text = str(e)
         if "daily free allocation" in text:

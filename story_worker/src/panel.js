@@ -16,6 +16,8 @@ input{font:inherit;background:#0a111b;color:var(--ink);border:1px solid var(--li
 .vote{display:grid;grid-template-columns:minmax(64px,auto) 1fr auto;gap:10px;align-items:center;margin-top:10px}.vote i{display:block;height:14px;border-radius:4px;min-width:3px}
 .c{padding:8px 0;border-top:1px solid var(--line);font-size:14px;overflow-wrap:anywhere}.tag{font-size:12px;font-weight:700;border-radius:5px;padding:1px 7px;margin-left:6px;color:#0a0f16}
 .ep{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid var(--line)}summary{cursor:pointer;margin-top:14px;min-height:30px}.hide{display:none}
+.say{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}.say pre{max-height:180px;overflow:auto;background:#0a111b;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+ol{margin:8px 0 0;padding-left:22px;font-size:14px;color:var(--mute)}a{color:var(--teal)}.cover{width:96px;border-radius:8px;float:right;margin:0 0 8px 12px}
 .pick{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
 </style></head><body><main>
 <h1>Karar Hattı</h1><div class="mute" id="season">Kararı seyirci verir, bot devamını çeker.</div>
@@ -23,6 +25,7 @@ input{font:inherit;background:#0a111b;color:var(--ink);border:1px solid var(--li
 <div class="row"><input id="pw" type="password" autocomplete="current-password" aria-label="Şifre"><button class="go">Gir</button></div></form>
 <div id="app" class="hide">
 <div class="card"><h2>Durum</h2><div id="status"></div><div class="row"><button id="reload">Yenile</button></div></div>
+<div id="record"></div>
 <div id="ready"></div>
 <div id="decide"></div>
 <div class="card"><h2>Bağlantılar</h2>
@@ -55,24 +58,43 @@ function showReady(ep) {
   box.dataset.mark = mark;
   if (!ep) { box.innerHTML = ""; return; }
   const off = D.busy ? " disabled" : "";
-  box.innerHTML = '<div class="card"><h2>' + ep.n + ". bölüm hazır: " + esc(ep.title) + '</h2><div class="mute">İzle. Beğendiysen Paylaş\'a bas, Instagram\'da herkese açık yayınlanır. Basmadan paylaşılmaz.</div>' +
+  box.innerHTML = '<div class="card"><h2>' + ep.n + ". bölüm hazır: " + esc(ep.title) + '</h2><div class="mute">İzle. Beğendiysen Paylaş\'a bas, Instagram\'da herkese açık yayınlanır. Basmadan paylaşılmaz. Kapak ve açıklama da birlikte gider.</div>' +
     '<video controls playsinline preload="metadata" src="/api/asset?id=' + Number(ep.asset) + '"></video><div class="row"><button class="go big" id="share"' + off + ">Paylaş</button></div>" +
-    '<pre>' + esc(ep.caption) + '</pre><div class="row"><a class="btn" href="/api/asset?dl=1&id=' + Number(ep.asset) + '">Videoyu indir</a><button class="bad" id="del"' + off + ">Sil</button></div></div>";
+    '<h2 style="margin-top:18px">Kapak ve açıklama</h2><img class="cover" alt="Kapak resmi" src="/pub/c/' + esc(ep.id) + ".jpg?" + esc(ep.created) + '"><pre>' + esc(ep.caption) + '</pre><div class="row"><a class="btn" href="/api/asset?dl=1&id=' + Number(ep.asset) + '">Videoyu indir</a><button class="bad" id="del"' + off + ">Sil</button></div></div>";
   $("#share").onclick = (e) => { if (confirm(ep.n + ". bölüm Instagram'da paylaşılsın mı?")) act(e.target, () => api("story/share", { id: ep.id })); };
   $("#del").onclick = (e) => { if (confirm("Bu bölüm silinsin mi?")) act(e.target, () => api("story/delete", { id: ep.id })); };
+}
+
+// ---- the recordings the owner makes on elevenlabs.io ----
+function showRecord(ep) {
+  const box = $("#record"), mark = ep ? JSON.stringify([ep.id, ep.created, ep.scripts, D.busy]) : "";
+  if (box.dataset.mark === mark) return;             // don't lose a chosen file
+  box.dataset.mark = mark;
+  if (!ep) { box.innerHTML = ""; return; }
+  const off = D.busy ? " disabled" : "";
+  box.innerHTML = '<div class="card"><h2>' + ep.n + ". bölüm yazıldı: " + esc(ep.title) + '</h2><div class="mute">Şimdi sesi sen yapıyorsun:</div><ol><li>Metni kopyala.</li><li><a href="https://elevenlabs.io/app/speech-synthesis/text-to-speech" target="_blank" rel="noopener">ElevenLabs\'i aç</a>, yazan sesi ve "Eleven v4" modelini seç, metni yapıştır.</li><li>Oluştur, MP3 olarak indir, buraya yükle.</li></ol>' +
+    ep.scripts.map((s, i) => '<div class="say"><b>' + (s.who === "n" ? "Anlatıcı" : esc(s.who)) + "</b> " + (s.uploaded ? '<span class="ok">Yüklendi ✓</span>' : "") + '<div class="mute">Ses: ' + esc(s.voice) + " · " + s.text.length + " harf</div><pre>" + esc(s.text) + '</pre><div class="row"><button data-copy="' + i + '">Metni kopyala</button><label class="btn">' + (s.uploaded ? "Değiştir" : "Sesi yükle") + '<input type="file" accept="audio/mpeg,.mp3" class="hide" data-file="' + esc(s.who) + '"' + off + "></label></div></div>").join("") +
+    '<div class="row"><button class="go big" id="film"' + (D.busy || !ep.scripts.every((s) => s.uploaded) ? " disabled" : "") + '>Videoyu hazırla</button></div><div class="row"><button class="bad" id="drop"' + off + ">Bölümü sil</button></div></div>";
+  box.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = async () => { await navigator.clipboard.writeText(ep.scripts[b.dataset.copy].text); b.textContent = "Kopyalandı ✓"; }));
+  box.querySelectorAll("[data-file]").forEach((f) => (f.onchange = () => act(f, async () => {
+    const r = await fetch("/api/story/audio?id=" + ep.id + "&who=" + encodeURIComponent(f.dataset.file), { method: "POST", body: f.files[0] });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Yüklenemedi");
+  })));
+  $("#film").onclick = (e) => act(e.target, () => api("story/film", { id: ep.id }));
+  $("#drop").onclick = (e) => { if (confirm("Bu bölüm silinsin mi?")) act(e.target, () => api("story/delete", { id: ep.id })); };
 }
 
 // ---- votes, comments and the decision ----
 function showDecision() {
   const box = $("#decide"), ep = D.last;
   if (!ep) {
-    box.innerHTML = D.ready ? "" : '<div class="card"><h2>1. bölüm</h2><div class="mute">Seri buradan başlar. Yaklaşık 30 dakika sürer.</div><div class="row"><button class="go big" data-make=""' + (D.busy ? " disabled" : "") + ">1. bölümü hazırla</button></div></div>";
+    box.innerHTML = D.ready || D.toRecord ? "" : '<div class="card"><h2>1. bölüm</h2><div class="mute">Seri buradan başlar. Yaklaşık 30 dakika sürer.</div><div class="row"><button class="go big" data-make=""' + (D.busy ? " disabled" : "") + ">1. bölümü hazırla</button></div></div>";
   } else {
     const votes = D.votes || {}, total = ep.choices.reduce((t, c) => t + (votes[c] || 0), 0);
     const bars = ep.choices.map((c) => '<div class="vote"><b>' + esc(c) + '</b><i style="background:' + color(ep.choices, c) + ";width:" + (total ? (100 * (votes[c] || 0)) / total : 0) + '%"></i><span>' + (votes[c] || 0) + " oy</span></div>").join("");
     const comments = (D.comments || []).map((c) => '<div class="c"><b>' + esc(c.user) + "</b>" + (c.vote ? '<span class="tag" style="background:' + color(ep.choices, c.vote) + '">' + esc(c.vote) + "</span>" : "") + "<br>" + esc(c.text) + "</div>").join("");
-    const next = D.ready ? '<div class="mute" style="margin-top:12px">Yeni karar için önce hazır bölümü paylaş ya da sil.</div>' :
-      '<h2 style="margin-top:18px">Kararı nasıl verdiler?</h2><div class="mute">Seçtiğin karara göre ' + (ep.n + 1) + '. bölüm hazırlanır. Yaklaşık 30 dakika sürer, paylaşılmaz.</div><div class="pick">' +
+    const next = D.ready || D.toRecord ? '<div class="mute" style="margin-top:12px">Yeni karar için önce bekleyen bölümü paylaş ya da sil.</div>' :
+      '<h2 style="margin-top:18px">Kararı nasıl verdiler?</h2><div class="mute">Seçtiğin karara göre ' + (ep.n + 1) + '. bölüm hazırlanır. Yaklaşık 30 dakika sürer. Sen Paylaş demeden yayınlanmaz.</div><div class="pick">' +
       ep.choices.map((c) => '<button class="go" style="background:' + color(ep.choices, c) + ";border-color:" + color(ep.choices, c) + '" data-make="' + esc(c) + '"' + (D.busy ? " disabled" : "") + ">" + esc(c) + " ile devam et</button>").join("") + "</div>";
     box.innerHTML = '<div class="card"><h2>' + ep.n + ". bölüm: seyirci ne diyor?</h2>" + (D.voteError ? '<div class="err">Yorumlar okunamadı: ' + esc(D.voteError) + "</div>" : bars + '<div class="mute" style="margin-top:8px">' + (total ? "Kişi başına bir oy sayılır." : "Henüz oy yok.") + "</div>") + next +
       (comments ? "<details" + (box.querySelector("details[open]") ? " open" : "") + "><summary>Yorumları oku (" + D.comments.length + ")</summary>" + comments + "</details>" : "") + "</div>";
@@ -88,14 +110,14 @@ async function load() {
   $("#login").classList.add("hide"); $("#app").classList.remove("hide");
   if (D.season) $("#season").textContent = D.season.n + ". sezon: " + D.season.title;
   $("#status").innerHTML = D.status ? '<div class="' + (D.status.error ? "err" : "") + '">' + esc(D.status.text) + '</div><div class="mute">' + when(D.status.at) + "</div>" : "Henüz bölüm yapılmadı.";
-  showReady(D.ready); showDecision();
-  $("#list").innerHTML = D.episodes.map((e) => '<div class="ep"><span>' + e.n + ". " + esc(e.title) + '</span><span class="mute">' + (e.status === "ready" ? "paylaşılmadı" : e.result ? "karar: " + esc(e.result.winner) : "yayında") + "</span></div>").join("") || '<div class="mute">Henüz yok.</div>';
+  showRecord(D.toRecord); showReady(D.ready); showDecision();
+  $("#list").innerHTML = D.episodes.map((e) => '<div class="ep"><span>' + e.n + ". " + esc(e.title) + '</span><span class="mute">' + (e.status === "voice" ? "ses bekliyor" : e.status === "ready" ? "paylaşılmadı" : e.result ? "karar: " + esc(e.result.winner) : "yayında") + "</span></div>").join("") || '<div class="mute">Henüz yok.</div>';
 }
 async function connections() {
   const c = await api("connections"), v = c.voice;
   $("#ig").innerHTML = c.instagram ? '<span class="ok">Instagram bağlı: @' + esc(c.instagram) + "</span>" : "Instagram bağlı değil.";
   $("#igGo").textContent = c.instagram ? "Başka hesap bağla" : "Instagram'ı bağla";
-  $("#voice").innerHTML = !v.set ? "Ses (ElevenLabs) bağlı değil." : '<span class="ok">Ses bağlı.</span> ' + (v.left == null ? "" : '<span class="mute">Bu ay kalan: ' + v.left.toLocaleString("tr-TR") + " harf, yaklaşık " + Math.floor(v.left / 1250) + " bölüm." + (v.tier === "free" ? " Ücretsiz plan, para kazanılan videoda kullanılamaz." : "") + "</span>");
+  $("#voice").innerHTML = !v.set ? "Ses: sen yüklüyorsun. ElevenLabs aboneliği alırsan anahtarı buraya ekle, bot sesi kendisi yapar." : '<span class="ok">Ses bağlı.</span> ' + (v.left == null ? "" : '<span class="mute">Bu ay kalan: ' + v.left.toLocaleString("tr-TR") + " harf, yaklaşık " + Math.floor(v.left / 1250) + " bölüm." + (v.tier === "free" ? " Ücretsiz plan, para kazanılan videoda kullanılamaz." : "") + "</span>");
 }
 $("#login").onsubmit = async (e) => { e.preventDefault(); try { await api("login", { password: $("#pw").value }); $("#pw").value = ""; boot(); } catch (x) { alert(x.message); } };
 $("#reload").onclick = (e) => act(e.target, connections);

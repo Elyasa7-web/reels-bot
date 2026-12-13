@@ -5,7 +5,7 @@ import { botAuthorized, getAuth, json, login, serveAsset, validSession } from ".
 import { socialBotApi, socialPanelApi } from "../../worker/src/social.js";
 import { aiBotApi, voiceUsage } from "./ai.js";
 import { PANEL_HTML } from "./panel.js";
-import { storyBotApi, storyPanelApi } from "./story.js";
+import { ID, serveCover, storyBotApi, storyPanelApi } from "./story.js";
 
 const SOCIAL_BOT = /^social\/ig-(create|status|publish|comment)$/;
 const SOCIAL_PANEL = /^oauth\/instagram\/(start|callback)$/;
@@ -38,7 +38,7 @@ async function panelApi(request, env, url) {
     await shareApp(env);
     return socialPanelApi(path, request, env, url);
   }
-  return (await storyPanelApi(path, request, env)) || json({ error: "not found" }, 404);
+  return (await storyPanelApi(path, request, env, url)) || json({ error: "not found" }, 404);
 }
 
 async function botApi(request, env, url) {
@@ -57,6 +57,8 @@ export default {
       if (url.pathname === "/") return new Response(PANEL_HTML, { headers: { "content-type": "text/html; charset=utf-8" } });
       const pub = url.pathname.match(/^\/pub\/v\/(\d+)\.mp4$/);        // Instagram fetches the video here
       if (pub) return await serveAsset(request, env, pub[1], false);
+      const cover = url.pathname.match(/^\/pub\/c\/(\w+)\.jpg$/);
+      if (cover && ID.test(cover[1])) return await serveCover(env, cover[1]);
       if (url.pathname.startsWith("/api/bot/")) return await botApi(request, env, url);
       if (url.pathname === "/api/login") return await login(request, env);
       if (url.pathname === "/api/setup/status") return json({ passwordSet: Boolean(await getAuth(env)) });

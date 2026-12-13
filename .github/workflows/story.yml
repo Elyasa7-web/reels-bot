@@ -2,6 +2,7 @@ name: Karar Hatti
 
 # KARAR HATTI hikâye botu. Sadece paneldeki butonlarla başlar, zamanlayıcısı yok:
 #   "… ile devam et" → make      (bölümü hazırlar, paylaşmaz)
+#   "Videoyu hazırla"  → film      (yüklenen sesle videoyu çıkarır, paylaşmaz)
 #   "Paylaş"          → publish   (hazır bölümü Instagram'da paylaşır)
 # Kod değişince: check (deneme videosu çıkarır, hiçbir şey paylaşmaz)
 on:
@@ -11,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "make / publish"
+        description: "make / film / publish"
         default: "make"
       id:
         description: "Paylaşılacak bölüm, ör. s01e01"
@@ -52,7 +53,7 @@ jobs:
           npx --yes hyperframes@0.10.40 browser ensure
 
       - name: Install Python packages
-        run: pip install -q "numpy>=2.0" "scipy>=1.13" "pillow>=10.0"
+        run: pip install -q "numpy>=2.0" "scipy>=1.13" "pillow>=10.0" "faster-whisper>=1.1"
 
       - name: Check the code and a trial film
         if: env.IN_MODE == 'check'
@@ -62,8 +63,8 @@ jobs:
 
       - name: Make the next episode
         id: make
-        if: env.IN_MODE == 'make'
-        run: python run.py make
+        if: env.IN_MODE == 'make' || env.IN_MODE == 'film'
+        run: python run.py "$IN_MODE" ${IN_ID:+"$IN_ID"}
 
       - name: Post the episode
         id: publish

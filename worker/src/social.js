@@ -288,9 +288,10 @@ export async function socialBotApi(action, request, env) {
   if (action === "social/ig-create" && request.method === "POST") {
     const ig = await env.KV.get("auth:ig", "json");
     if (!cfg.instagram || !ig?.token) return json({ skipped: true });
-    const { video_url, caption, thumb_offset } = await request.json();
+    const { video_url, caption, thumb_offset, cover_url } = await request.json();
     const body = new URLSearchParams({ media_type: "REELS", video_url, caption: (caption || "").slice(0, 2200), access_token: ig.token });
-    // cover frame (ms into the video)
+    // own cover picture (story bot), or a cover frame (ms into the video)
+    if (cover_url) body.set("cover_url", cover_url);
     if (Number.isFinite(thumb_offset) && thumb_offset >= 0) body.set("thumb_offset", String(Math.round(thumb_offset)));
     const r = await fetch(`${IG_GRAPH}/${ig.userId}/media`, { method: "POST", body });
     const j = await r.json().catch(() => ({}));
