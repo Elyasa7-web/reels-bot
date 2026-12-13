@@ -1,0 +1,24 @@
+{
+  "n": 1,
+  "title": "ADRES",
+  "clock": "03:17",
+  "premise": "Sen gece nöbetinde tek başına çalışan bir 112 operatörüsün. Saat 03:17'de kendi evinden bir çağrı gelir. Arayan, 20 yıl önce kaybolan 8 yaşındaki kardeşin Elif'tir.",
+  "truth": "Telefon hattı iki geceyi birbirine bağlıyor: bu gece ve 20 yıl önceki gece. O gece Elif'e sen bakacaktın ama evden gizlice çıkıp onu yalnız bıraktın. Elif yatağın altına saklanıp 112'yi aradı. Odadaki siyah botlu, bir bağcığı kırmızı kişi bir yabancı değil: onu kurtarmak için geçmişe giren yetişkin sen. Elif seni tanımadığı için korkup pencereden kaçtı ve kayboldu. Yani onu kaybettiren şey, onu kurtarma çabandı.",
+  "ending": "Elif'i kurtarmanın tek yolu ona odadaki kişinin kim olduğunu telefonda söylemek. KONUŞ: Elif sana güvenir, pencereden kaçmaz, sabah kapın çalar ve karşında 28 yaşında Elif durur, ama sen o 20 yılı hatırlamazsın. KAPAT: Elif korkusundan kurtulup komşuya sığınır, yaşar, ama sana kim olduğunu hiç söylemez; yalnız her yıl 03:17'de telefon bir kez çalar.",
+  "rules": "Elif hiçbir zaman ekranda zarar görmez. Operatörün adı ve cinsiyeti söylenmez, hep 'sen' denir. Her bölüm aynı gece geçer, saat çok yavaş ilerler.",
+  "cast": {
+    "operator": { "desc": "the dispatcher, an adult with short messy dark hair, a black headset and a charcoal hooded sweatshirt", "picture": "episodes/s01e01/room.jpg" },
+    "elif": { "desc": "an eight year old girl with long light brown hair and a yellow raincoat", "picture": "episodes/s01e01/girl.jpg", "voice": "child" }
+  },
+  "plan": [
+    { "title": "Adres", "beat": "Çağrı gelir. Arayan 20 yıl önce kaybolan kardeşin Elif. Odadaki kişinin botları senin botlarının aynısı. Hat 20 yıl önce kesilmiş." },
+    { "title": "Takvim", "beat": "Seçimin ilk bedeli ödenir. Elif'e duvardaki takvimde ne yazdığını sorarsın: 20 yıl öncenin tarihi. Elif'in gecesi ile senin gecen aynı anda yaşanıyor." },
+    { "title": "Kayıt", "beat": "Eski çağrı kaydını bulursun: o gece Elif gerçekten 112'yi aramış ve çağrı cevapsız düşmüş. Kaydın altında bu gecenin saati ve senin sicil numaran yazıyor." },
+    { "title": "Komşu", "beat": "Yaşlı komşu o geceyi hatırlar: yağmurda eve koşan, siyah botlu, gri kapüşonlu birini gördü. Bu gece senin üstünde olan kıyafeti anlatır." },
+    { "title": "Resim", "beat": "Elif'in odasındaki çocuk resmi bulunur: Elif, yanında bir bağcığı kırmızı botlu bir yetişkin. Arkasında Elif'in yazısı: Geri geldi." },
+    { "title": "Botlar", "beat": "Gerçek ortaya çıkar: odadaki kişi sensin. Elif'in şu an duyduğu ayak sesleri, senin birazdan atacağın adımlar." },
+    { "title": "Pencere", "beat": "Elif pencereyi açar. Onu kaybettiren şeyin sen olduğunu anlarsın: 20 yıl önce senden kaçarken kayboldu. Yaklaşırsan kaçacak, durursan yalnız kalacak." },
+    { "title": "Son Çağrı", "beat": "Hat kopmak üzere, tek bir cümlelik süren var. Seçenekler KONUŞ ve KAPAT olmak zorunda.", "choices": ["KONUŞ", "KAPAT"] },
+    { "title": "Sabah", "beat": "Seçilen son yaşanır (SON). Saat ilk kez 03:18 olur. Hikâye kapanır. Sonunda seyirci yeni sezonun hikâyesini seçer: TREN (son metroda senden başka kimsenin yansıması yok) ya da ADA (feneri yakan kişi yıllar önce ölmüş).", "choices": ["TREN", "ADA"] }
+  ]
+}

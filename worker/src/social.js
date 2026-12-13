@@ -213,10 +213,14 @@ async function igCallback(env, url) {
   const token = tok.access_token;
   const r2 = await fetch(`${IG_GRAPH}/me/assigned_instagram_accounts?fields=id,username&access_token=${encodeURIComponent(token)}`);
   const accts = (await r2.json().catch(() => ({}))).data || [];
-  if (!accts.length) return done("❌ Giriş tamam ama hiçbir Instagram hesabı paylaşılmadı. Tekrar bağlan ve whisperr.music hesabını seç.");
-  const pick = accts.find((a) => /whisperr/i.test(a.username || "")) || accts[0];
+  if (!accts.length) return done("❌ Giriş tamam ama hiçbir Instagram hesabı paylaşılmadı. Tekrar bağlan ve bu botun hesabını seç.");
+  // two bots, two accounts: the story bot must never end up posting to the music account
+  const pick = env.IG_NEVER
+    ? accts.find((a) => a.username && a.username !== env.IG_NEVER)
+    : accts.find((a) => /whisperr/i.test(a.username || "")) || accts[0];
+  if (!pick) return done(`❌ Sadece @${env.IG_NEVER} seçilmiş. Tekrar bağlan ve bu botun kendi hesabını seç.`);
   await env.KV.put("auth:ig", JSON.stringify({ ...ig, token, userId: String(pick.id), username: pick.username || null }));
-  return done(`✅ Instagram bağlandı${pick.username ? " (@" + pick.username + ")" : ""}. Günlük videolar otomatik paylaşılacak.`);
+  return done(`✅ Instagram bağlandı${pick.username ? " (@" + pick.username + ")" : ""}. ${env.IG_NEVER ? "Video sadece Paylaş'a basınca paylaşılır." : "Günlük videolar otomatik paylaşılacak."}`);
 }
 
 async function ttToken(tt, params) {

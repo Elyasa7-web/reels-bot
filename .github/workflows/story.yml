@@ -1,0 +1,77 @@
+name: Karar Hatti
+
+# KARAR HATTI hikâye botu. Sadece paneldeki butonlarla başlar, zamanlayıcısı yok:
+#   "… ile devam et" → make      (bölümü hazırlar, paylaşmaz)
+#   "Paylaş"          → publish   (hazır bölümü Instagram'da paylaşır)
+# Kod değişince: check (deneme videosu çıkarır, hiçbir şey paylaşmaz)
+on:
+  push:
+    branches: [main]
+    paths: ["story_bot/**", ".github/workflows/story.yml"]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "make / publish"
+        default: "make"
+      id:
+        description: "Paylaşılacak bölüm, ör. s01e01"
+        default: ""
+
+permissions:
+  contents: write      # release with the film
+  id-token: write      # GitHub OIDC token → authenticates to the Cloudflare Worker
+
+concurrency:
+  group: story
+  cancel-in-progress: false
+
+jobs:
+  story:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      WORKER_URL: ${{ vars.WORKER_URL }}
+      GH_TOKEN: ${{ github.token }}
+      IN_MODE: ${{ github.event.inputs.mode || 'check' }}
+      IN_ID: ${{ github.event.inputs.id }}
+    defaults:
+      run:
+        working-directory: story_bot
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install video tools
+        if: env.IN_MODE != 'publish'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+          npx --yes hyperframes@0.10.40 telemetry disable
+          npx --yes hyperframes@0.10.40 browser ensure
+
+      - name: Install Python packages
+        run: pip install -q "numpy>=2.0" "scipy>=1.13" "pillow>=10.0"
+
+      - name: Check the code and a trial film
+        if: env.IN_MODE == 'check'
+        run: |
+          python -m unittest discover tests
+          python tests/check_render.py
+
+      - name: Make the next episode
+        id: make
+        if: env.IN_MODE == 'make'
+        run: python run.py make
+
+      - name: Post the episode
+        id: publish
+        if: env.IN_MODE == 'publish'
+        run: python run.py publish "$IN_ID"
+
+      # run.py reports its own errors; this is for a run that never got that far or was cut off
+      - name: Report a run that stopped early
+        if: env.IN_MODE != 'check' && (cancelled() || (failure() && steps.make.conclusion == 'skipped' && steps.publish.conclusion == 'skipped'))
+        run: |
+          python -c "import api; api.status('Olmadı. İş yarıda kaldı, tekrar dene.', error=True)"

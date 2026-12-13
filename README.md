@@ -44,3 +44,15 @@ GitHub Actions Worker'a GitHub OIDC ile bağlanır; cron sadece 08:00–08:20 ar
 3. **▶️ Üret** ile ilk videoyu dene.
 
 Elle tetikleme: Panel → **▶️ Üret** veya GitHub → Actions → *Daily reels* → *Run workflow*.
+
+## KARAR HATTI (ikinci bot) 📖
+Seyircinin yorumlarda verdiği kararla ilerleyen Türkçe hikâye serisi. Müzik botundan ayrı çalışır: kendi paneli
+(`karar-hatti-bot.<hesap>.workers.dev`, şifre aynı), kendi hafızası ve kendi Instagram hesabı vardır. **Zamanlayıcısı yoktur:**
+1. Panelde oyları ve yorumları gör, **"… ile devam et"** butonuyla kararı seç → bölüm yaklaşık 30 dakikada hazırlanır.
+2. Videoyu izle, **Paylaş**'a bas → Instagram'da yayınlanır. Basmadan hiçbir şey paylaşılmaz.
+
+| Klasör | Ne |
+|---|---|
+| `story_bot/` | Hikâye, ses, resim ve video (Python). Sezon planı: `story_bot/seasons/` |
+| `story_worker/` | Panel + oylar + yapay zekâ bağlantıları (Cloudflare) |
+| `.github/workflows/story.yml` | Bölüm hazırlama ve paylaşma işi |

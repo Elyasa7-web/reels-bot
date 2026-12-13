@@ -1,0 +1,22 @@
+name = "karar-hatti-bot"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[ai]
+binding = "AI"
+
+# Bu botun kendi hafızası (hikâye, oylar, kendi Instagram bağlantısı)
+[[kv_namespaces]]
+binding = "KV"
+id = "cc30a7bce27646d89984c12d9ada995f"
+
+# Müzik botunun hafızası: SADECE panel şifresi, GitHub anahtarı ve Meta uygulama bilgisi
+# okunur, hiçbir şey yazılmaz. Böylece bunları ikinci kez girmek gerekmez.
+[[kv_namespaces]]
+binding = "AUTH_KV"
+id = "19f652219657454eb5a6f09ec630cafb"
+
+[vars]
+GITHUB_REPO = "Elyasa7-web/reels-bot"
+WORKFLOW_FILE = "story.yml"
+IG_NEVER = "whisperr.music"   # müzik hesabına yanlışlıkla paylaşım yapılmasın

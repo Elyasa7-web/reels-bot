@@ -1,0 +1,162 @@
+// The story's memory. Nothing here runs by itself: every step is a button in the panel.
+//   1. the owner reads the votes and picks the decision  → Actions makes the next episode
+//   2. the owner watches it and presses "Paylaş"          → Actions posts it
+// KV: story:index  [{id, n, title, choices, status, asset, media_id, result, ...}] newest last
+//     story:ep:<id> full episode, story:season the season's plan, story:status {text, error, busy, at}
+import { github, githubToken, json } from "../../worker/src/core.js";
+import { IG_GRAPH } from "../../worker/src/social.js";
+import { voiceKey } from "./ai.js";
+import { countVotes, resultOf, voteOf } from "./votes.js";
+
+const MAX_JSON = 1_000_000, COMMENT_PAGES = 20, IN_CONTEXT = 12, SHOWN_COMMENTS = 40;
+const BUSY_MS = 3 * 3600e3;                         // a run that says nothing for 3 h is dead
+const ID = /^s\d{2}e\d{2,3}$/, CAST_ID = /^s\d{2}-[a-z]{1,20}$/;
+
+const get = async (env, key, fallback) => (await env.KV.get(key, "json")) ?? fallback;
+const put = (env, key, value) => env.KV.put(key, JSON.stringify(value));
+const getIndex = (env) => get(env, "story:index", []);
+const lastPublished = (index) => [...index].reverse().find((e) => e.status === "published");
+const igToken = async (env) => (await env.KV.get("auth:ig", "json"))?.token;
+const setStatus = (env, text, { error = false, busy = false } = {}) =>
+  put(env, "story:status", { text, error, busy, at: new Date().toISOString() });
+
+async function patch(env, id, changes) {
+  const index = await getIndex(env);
+  if (!index.some((e) => e.id === id)) return false;
+  await put(env, "story:index", index.map((e) => (e.id === id ? { ...e, ...changes } : e)));
+  return true;
+}
+
+// ------------------------------------------------------------------ votes
+async function readComments(env, mediaId) {
+  const ig = await env.KV.get("auth:ig", "json");
+  if (!ig?.token) throw new Error("Instagram bağlı değil");
+  const out = [];
+  let url = `${IG_GRAPH}/${mediaId}/comments?fields=id,text,username,timestamp&limit=50`;
+  for (let i = 0; i < COMMENT_PAGES && url; i++) {
+    const r = await fetch(url, { headers: { authorization: `Bearer ${ig.token}` } });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error?.message || `HTTP ${r.status}`);
+    out.push(...(j.data || []).filter((c) => c.username !== ig.username)
+      .map((c) => ({ id: c.id, user: c.username || "", text: c.text || "", at: c.timestamp })));
+    url = j.paging?.next || null;
+  }
+  return out;
+}
+
+async function poll(env, ep) {
+  const comments = await readComments(env, ep.media_id);
+  return { votes: countVotes(comments, ep.choices), comments: [...comments]
+    .sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, SHOWN_COMMENTS)
+    .map((c) => ({ user: c.user, text: c.text.slice(0, 200), vote: voteOf(c.text, ep.choices) })) };
+}
+
+// ------------------------------------------------------------------ starting a run
+async function start(env, inputs, text) {
+  if (!(await githubToken(env))) return { error: "GitHub bağlantısı yok" };
+  const res = await github(env, `/actions/workflows/${env.WORKFLOW_FILE}/dispatches`, {
+    method: "POST", body: JSON.stringify({ ref: "main", inputs }),
+  });
+  if (!res.ok) return { error: `GitHub: ${res.status}` };
+  await setStatus(env, text, { busy: true });
+  return { ok: true };
+}
+
+async function isBusy(env) {
+  const s = await get(env, "story:status", {});
+  return Boolean(s.busy) && Date.now() - Date.parse(s.at) < BUSY_MS;
+}
+
+/** "Bu kararla devam et": keeps the decision and orders the next episode. */
+async function makeNext(env, choice) {
+  const index = await getIndex(env), last = lastPublished(index);
+  if (await isBusy(env)) return { error: "Bot şu an çalışıyor, bitmesini bekle." };
+  if (index.some((e) => e.status === "ready")) return { error: "Önce hazır bölümü paylaş ya da sil." };
+  if (!(await voiceKey(env))) return { error: "Önce ElevenLabs anahtarını ekle (Bağlantılar)." };
+  if (!last) return start(env, { mode: "make" }, "1. bölüm hazırlanıyor…");
+  if (!last.choices.includes(choice)) return { error: "Önce kararı seç." };
+  const votes = await countVotesSafely(env, last);
+  await patch(env, last.id, { result: resultOf(votes, choice) });
+  return start(env, { mode: "make" }, `Karar: ${choice}. ${last.n + 1}. bölüm hazırlanıyor…`);
+}
+
+// the owner may decide by eye even when Instagram doesn't answer
+const countVotesSafely = (env, ep) => poll(env, ep).then((p) => p.votes)
+  .catch(() => Object.fromEntries(ep.choices.map((c) => [c, 0])));
+
+async function share(env, id) {
+  const ep = (await getIndex(env)).find((e) => e.id === id);
+  if (ep?.status !== "ready") return { error: "Paylaşılacak bölüm bulunamadı." };
+  if (await isBusy(env)) return { error: "Bot şu an çalışıyor, bitmesini bekle." };
+  if (!(await igToken(env))) return { error: "Önce Instagram hesabını bağla." };
+  return start(env, { mode: "publish", id }, `${ep.n}. bölüm Instagram'da paylaşılıyor…`);
+}
+
+async function remove(env, id) {
+  const index = await getIndex(env), ep = index.find((e) => e.id === id);
+  if (ep?.status !== "ready") return { error: "Sadece paylaşılmamış bölüm silinebilir." };
+  if (await isBusy(env)) return { error: "Bot şu an çalışıyor, bitmesini bekle." };
+  await put(env, "story:index", index.filter((e) => e.id !== id));
+  await env.KV.delete(`story:ep:${id}`);
+  await setStatus(env, `${ep.n}. bölüm silindi. Kararı tekrar seçip yenisini hazırlatabilirsin.`);
+  return { ok: true };
+}
+
+// ------------------------------------------------------------------ GitHub Actions side
+async function castPicture(request, env, id) {
+  const key = `story:cast:${id}`;
+  if (request.method === "PUT") {
+    await env.KV.put(key, await request.arrayBuffer());
+    return json({ ok: true });
+  }
+  const img = await env.KV.get(key, "arrayBuffer");
+  return img ? new Response(img, { headers: { "content-type": "image/jpeg" } }) : json({ error: "not found" }, 404);
+}
+
+export async function storyBotApi(action, request, env, url) {
+  if (!action.startsWith("story/")) return null;
+  const what = action.slice("story/".length), id = url.searchParams.get("id") || "";
+  if (what === "cast" && CAST_ID.test(id)) return castPicture(request, env, id);
+  const index = await getIndex(env);
+  if (request.method === "GET") {
+    if (what === "context") {
+      const last = lastPublished(index);
+      return json({ season: await get(env, "story:season", null), last: last || null, result: last?.result || null,
+        episodes: index.filter((e) => e.status === "published").slice(-IN_CONTEXT) });
+    }
+    const meta = index.find((e) => e.id === id);
+    return what === "episode" && meta ? json({ ...meta, episode: await get(env, `story:ep:${id}`, null) }) : json({ error: "not found" }, 404);
+  }
+  if (request.method !== "PUT") return null;
+  const text = await request.text();
+  if (text.length > MAX_JSON) return json({ error: "too big" }, 400);
+  const body = JSON.parse(text);
+  if (what === "status") await setStatus(env, String(body.text || "").slice(0, 600), { error: Boolean(body.error), busy: Boolean(body.busy) });
+  else if (what === "season") await put(env, "story:season", body);
+  else if (what === "episode" && ID.test(id)) {
+    if (index.find((e) => e.id === id)?.status === "published") return json({ error: "already published" }, 409);
+    const { episode, ...meta } = body;
+    await put(env, `story:ep:${id}`, episode);
+    await put(env, "story:index", [...index.filter((e) => e.id !== id), { ...meta, id, status: "ready", created: new Date().toISOString() }]);
+  } else if (what === "published" && ID.test(id) && /^\d{5,30}$/.test(String(body.media_id))) {
+    if (!(await patch(env, id, { status: "published", media_id: String(body.media_id), published: new Date().toISOString() }))) return json({ error: "not found" }, 404);
+  } else return json({ error: "unknown" }, 404);
+  return json({ ok: true });
+}
+
+// ------------------------------------------------------------------ panel side
+async function overview(env) {
+  const index = await getIndex(env), last = lastPublished(index), season = await get(env, "story:season", null);
+  const asked = last ? await poll(env, last).catch((e) => ({ voteError: e.message })) : {};
+  return { ...asked, last: last || null, ready: index.find((e) => e.status === "ready") || null, busy: await isBusy(env),
+    status: await get(env, "story:status", null), episodes: [...index].reverse().slice(0, 40),
+    season: season && { n: season.n, title: season.title } };
+}
+
+export async function storyPanelApi(path, request, env) {
+  if (path === "story" && request.method === "GET") return json(await overview(env));
+  const work = { "story/make": (b) => makeNext(env, b.choice), "story/share": (b) => share(env, b.id), "story/delete": (b) => remove(env, b.id) }[path];
+  if (!work || request.method !== "POST") return null;
+  const r = await work(await request.json().catch(() => ({})));
+  return json(r, r.error ? 409 : 200);
+}

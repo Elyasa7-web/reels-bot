@@ -16,3 +16,6 @@ reels_bot/broll/
 reels_bot/output/*.npy
 reels_bot/broll_auto/
 muzik_ekle/
+story_bot/output/
+story_bot/work/
+story_worker/.wrangler/

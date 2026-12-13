@@ -1,0 +1,97 @@
+// run from story_worker/:  node --test "tests/*.mjs"
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { aiBotApi, WRITERS } from "../src/ai.js";
+import { PANEL_HTML } from "../src/panel.js";
+import { storyBotApi, storyPanelApi } from "../src/story.js";
+import { countVotes, resultOf, voteOf } from "../src/votes.js";
+
+const C = ["KAL", "KOŞ"];
+
+test("reads votes the way people write them", () => {
+  for (const t of ["KAL", "kal", "kalsın", "KALLLL!!", "bence kal"]) assert.equal(voteOf(t, C), "KAL", t);
+  for (const t of ["KOŞ", "koş", "kos", "Koşşş 🔥", "koşsun", "kalma", "kalmasın"]) assert.equal(voteOf(t, C), "KOŞ", t);
+  for (const t of ["çok iyi", "", "kalabalık", "kalp krizi geçirdim", "devamı ne zaman"]) assert.equal(voteOf(t, C), null, t);
+  assert.equal(voteOf("SİL", ["SİL", "AÇ"]), "SİL");
+});
+
+test("one vote per person, the first one counts", () => {
+  const votes = countVotes([{ user: "a", text: "koş", at: "2" }, { user: "a", text: "kal", at: "1" },
+    { user: "b", text: "koş", at: "3" }, { user: "c", text: "süper", at: "4" }], C);
+  assert.deepEqual(votes, { KAL: 1, KOŞ: 1 });
+  assert.deepEqual(resultOf({ KAL: 3, KOŞ: 1 }, "KAL"), { winner: "KAL", votes: { KAL: 3, KOŞ: 1 }, total: 4, percent: 75, byAudience: true });
+  assert.equal(resultOf({ KAL: 3, KOŞ: 1 }, "KOŞ").byAudience, false);       // never claim a vote that didn't happen
+  assert.equal(resultOf({ KAL: 0, KOŞ: 0 }, "KOŞ").byAudience, false);
+});
+
+const IG = { token: "T", username: "me", userId: "9" }, EP = { id: "s01e01", n: 1, title: "Adres", choices: C };
+const LIVE = { ...EP, status: "published", media_id: "77777" };
+function fakeEnv(seed = {}) {
+  const store = new Map(Object.entries({ "auth:ig": IG, "auth:elevenlabs_key": "k", ...seed }).map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)]));
+  const KV = { get: async (k, t) => { const v = store.get(k); return v === undefined ? null : t === "json" ? JSON.parse(v) : v; },
+    put: async (k, v) => void store.set(k, v), delete: async (k) => void store.delete(k) };
+  return { store, KV, GITHUB_TOKEN: "t", GITHUB_REPO: "o/r", WORKFLOW_FILE: "story.yml" };
+}
+async function withFetch(reply, work) {
+  const calls = [], real = globalThis.fetch;
+  globalThis.fetch = async (u, init) => { calls.push([String(u), init]); return reply(String(u)); };
+  try { await work(() => calls.filter(([u]) => u.includes("dispatches")).map(([, i]) => JSON.parse(i.body).inputs)); } finally { globalThis.fetch = real; }
+}
+const req = (body, method = "POST") => new Request("https://x/", { method, body: JSON.stringify(body) });
+const url = (id = "") => new URL("https://x/?id=" + id);
+const bot = (env, what, body, id = "s01e01") => storyBotApi("story/" + what, body ? req(body, "PUT") : new Request("https://x/"), env, url(id));
+const panel = (env, what, body) => storyPanelApi("story/" + what, req(body), env);
+const idle = (env) => env.KV.delete("story:status");
+
+test("a finished video is never posted until Paylaş is pressed", async () => {
+  const env = fakeEnv();
+  await withFetch(() => new Response(null, { status: 204 }), async (runs) => {
+    assert.equal((await bot(env, "episode", { ...EP, episode: { lines: [] } })).status, 200);
+    assert.deepEqual(runs(), []);
+    assert.equal((await panel(env, "make", { choice: "KAL" })).status, 409);          // one video at a time
+    assert.equal((await panel(env, "share", { id: "s01e09" })).status, 409);
+    assert.deepEqual(runs(), []);
+    assert.equal((await panel(env, "share", { id: "s01e01" })).status, 200);
+    assert.deepEqual(runs(), [{ mode: "publish", id: "s01e01" }]);
+    assert.equal((await panel(env, "share", { id: "s01e01" })).status, 409);          // double tap
+    await bot(env, "published", { media_id: "77777" });
+    await idle(env);
+    assert.equal((await panel(env, "share", { id: "s01e01" })).status, 409);          // already live
+    assert.equal((await bot(env, "episode", { ...EP, episode: {} })).status, 409);
+  });
+});
+
+test("the owner sees the votes and the next episode follows the picked decision", async () => {
+  const env = fakeEnv({ "story:index": [LIVE] });
+  const data = { data: [{ id: "1", username: "me", text: "KAL", timestamp: "1" }, { id: "2", username: "a", text: "koş", timestamp: "2" }] };
+  await withFetch((u) => (u.includes("dispatches") ? new Response(null, { status: 204 }) : Response.json(data)), async (runs) => {
+    const seen = await (await storyPanelApi("story", new Request("https://x/"), env)).json();
+    assert.deepEqual(seen.votes, { KAL: 0, KOŞ: 1 });
+    assert.deepEqual(seen.comments, [{ user: "a", text: "koş", vote: "KOŞ" }]);
+    assert.equal((await panel(env, "make", { choice: "UÇ" })).status, 409);
+    assert.equal((await panel(env, "make", { choice: "KAL" })).status, 200);          // the owner may overrule
+    assert.deepEqual(runs(), [{ mode: "make" }]);
+    const { result } = await (await bot(env, "context")).json();
+    assert.deepEqual([result.winner, result.byAudience], ["KAL", false]);
+    assert.equal((await panel(env, "make", { choice: "KAL" })).status, 409);          // busy
+  });
+});
+
+test("no voice key: nothing is started", async () => {
+  const env = fakeEnv({ "auth:elevenlabs_key": "" });
+  await withFetch(() => new Response(null, { status: 204 }), async (runs) => {
+    assert.match((await (await panel(env, "make", {})).json()).error, /ElevenLabs/);
+    assert.deepEqual(runs(), []);
+  });
+});
+
+test("the next writer is used when one fails", async () => {
+  const tried = [];
+  const env = { AI: { run: async (m) => { tried.push(m); if (tried.length === 1) throw new Error("dolu"); return { choices: [{ message: { content: "tamam" } }] }; } } };
+  const r = await (await aiBotApi("ai/write", req({ messages: [] }), env)).json();
+  assert.deepEqual([r.text, r.model], ["tamam", WRITERS[1]]);
+});
+
+test("the panel script is valid JavaScript", () => {
+  new Function(PANEL_HTML.match(/<script>([\s\S]*)<\/script>/)[1]);
+});
