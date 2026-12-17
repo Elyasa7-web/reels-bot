@@ -1,6 +1,5 @@
-// Shared by both bots (worker/ and story_worker/): login, GitHub OIDC check, GitHub API,
-// release files. The password lives in env.AUTH_KV when a bot has one (story bot: the
-// same password as the main panel), otherwise in env.KV.
+// Login, GitHub OIDC check, GitHub API and release files of the panel. The password lives in
+// env.AUTH_KV when one is bound, otherwise in env.KV.
 const SESSION_DAYS = 30;
 const enc = new TextEncoder();
 const authKv = (env) => env.AUTH_KV || env.KV;
