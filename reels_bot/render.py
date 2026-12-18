@@ -13,13 +13,13 @@ import effects
 from sim import FrameState, Scene, shape_norm, wall_scale
 
 THEMES = {
-    "aurora": {"a": (40, 230, 190), "b": (170, 100, 255), "c": (70, 150, 255), "glow": 0.22, "core": (8, 12, 28)},
-    "gold":   {"a": (255, 185, 70), "b": (255, 130, 35), "c": (255, 235, 175), "glow": 0.8, "core": (22, 14, 6)},
-    "mono":   {"a": (235, 235, 245), "b": (190, 170, 220), "c": (150, 200, 190), "glow": 0.12, "core": (6, 8, 8)},
-    "sunset": {"a": (255, 90, 140), "b": (255, 170, 60), "c": (150, 80, 255), "glow": 0.4, "core": (20, 6, 16)},
-    "neon":   {"a": (0, 240, 255), "b": (255, 40, 200), "c": (120, 255, 120), "glow": 0.3, "core": (6, 4, 16)},
-    "ice":    {"a": (210, 240, 255), "b": (90, 170, 255), "c": (255, 255, 255), "glow": 0.35, "core": (4, 10, 20)},
-    "ember":  {"a": (255, 70, 40), "b": (255, 160, 60), "c": (255, 220, 120), "glow": 0.55, "core": (18, 4, 2)},
+    "aurora": {"a": (40, 230, 190), "b": (170, 100, 255), "c": (70, 150, 255), "glow": 0.22, "core": (8, 12, 28), "neon": (255, 60, 170)},
+    "gold":   {"a": (255, 185, 70), "b": (255, 130, 35), "c": (255, 235, 175), "glow": 0.8, "core": (22, 14, 6), "neon": (255, 70, 60)},
+    "mono":   {"a": (235, 235, 245), "b": (190, 170, 220), "c": (150, 200, 190), "glow": 0.12, "core": (6, 8, 8), "neon": (255, 45, 95)},
+    "sunset": {"a": (255, 90, 140), "b": (255, 170, 60), "c": (150, 80, 255), "glow": 0.4, "core": (20, 6, 16), "neon": (70, 220, 255)},
+    "neon":   {"a": (0, 240, 255), "b": (255, 40, 200), "c": (120, 255, 120), "glow": 0.3, "core": (6, 4, 16), "neon": (255, 255, 255)},
+    "ice":    {"a": (210, 240, 255), "b": (90, 170, 255), "c": (255, 255, 255), "glow": 0.35, "core": (4, 10, 20), "neon": (255, 60, 140)},
+    "ember":  {"a": (255, 70, 40), "b": (255, 160, 60), "c": (255, 220, 120), "glow": 0.55, "core": (18, 4, 2), "neon": (255, 235, 200)},
 }
 FONT_CANDIDATES = [
     str(Path(__file__).with_name("fonts") / "counter.ttf"),          # bundled font (optional)
@@ -28,6 +28,8 @@ FONT_CANDIDATES = [
     "DejaVuSans-Bold.ttf",
 ]
 BLOOM_SCALE = 4
+CLEAN_SCENE = True        # no speed lines, dust, star dust or shake: smooth like the top reels
+BALL_STYLE = "white"      # "white": clean glowing ball (2026-12-18); "classic": coloured + sparkles
 
 _G: dict = {}  # per-process cache (grids, noise, theme, font)
 
@@ -101,11 +103,13 @@ def render_frame(args: tuple[int, FrameState]) -> bytes:
         _G["zoom"] = zoom
         buf = _draw_rings(st, env, beat, idx)
         _draw_ripples(buf, st)
-        _draw_dust(buf, st, beat)
+        if not CLEAN_SCENE:
+            _draw_dust(buf, st, beat)
         buf = np.maximum(buf, _draw_sprites(st))
-        _add_speed_lines(buf, st, idx)
+        if not CLEAN_SCENE:
+            _add_speed_lines(buf, st, idx)
         text = str(max(0, _G["scene"].rings - st.removed))
-        shake = 9.0 * max(0.0, 1 - st.shock_age / 0.3)                        # breakout shake
+        shake = 0.0 if CLEAN_SCENE else 9.0 * max(0.0, 1 - st.shock_age / 0.3)  # breakout shake
         if shake > 0.6:
             rng = np.random.default_rng(idx)
             buf = np.roll(buf, (int(rng.uniform(-shake, shake)), int(rng.uniform(-shake, shake))), axis=(0, 1))
@@ -241,7 +245,7 @@ def _draw_rings(st: FrameState, env: float, beat: float, idx: int = 0) -> np.nda
     k = kf.astype(np.int32)
     dist = (u - kf) * sp                                   # px from ring centre line
     is_border = k == st.removed
-    width = np.where(is_border, np.float32(3.2), np.float32(1.45))
+    width = np.where(is_border, np.float32(3.2), np.float32(1.1 if CLEAN_SCENE else 1.45))
     line = np.exp(-(dist / width) ** 2)
     gap_c = np.float32(st.rot) + g["offs"][np.clip(k, 0, len(g["offs"]) - 1)]
     diff = np.abs(np.mod(theta - gap_c + np.float32(math.pi), np.float32(2 * math.pi)) - np.float32(math.pi))
@@ -256,7 +260,8 @@ def _draw_rings(st: FrameState, env: float, beat: float, idx: int = 0) -> np.nda
     bright = np.float32(0.72 + 0.18 * env + 0.25 * beat + 0.15 * st.hit_flash) * g["falloff"]
     # slow "breathing" dark bands travelling outward (strongest while trapped)
     band = 0.5 + 0.5 * np.sin(r * np.float32(0.0105) - np.float32(st.t * 1.7))
-    bright = bright * (np.float32(1.0) - np.float32(0.6 * (1 - 0.5 * st.open)) * band)
+    depth = 0.3 if CLEAN_SCENE else 0.6                   # lighter, calmer bands on the clean look
+    bright = bright * (np.float32(1.0) - np.float32(depth * (1 - 0.5 * st.open)) * band)
     # footage plays through the ring lines while escaping
     lum = _footage_lum(idx)
     f_mix = np.float32(g["fx"].get("footage_strength", 0.9) * st.open)
@@ -264,7 +269,11 @@ def _draw_rings(st: FrameState, env: float, beat: float, idx: int = 0) -> np.nda
         bright = bright * ((1 - f_mix) + f_mix * (0.05 + 1.6 * lum))
         col = col * (1 - 0.55 * f_mix) + np.float32(0.55 * f_mix)       # lean toward neutral gray
     bright = np.where(is_border, np.float32(1.35 + 0.3 * beat + 0.3 * st.hit_flash), bright)
-    col = np.where(is_border[..., None], c * 0.2 + 0.8, col)        # border ring: near white
+    border_col = c * 0.2 + 0.8                                      # border ring: near white
+    if CLEAN_SCENE:                                                 # …turning neon while it escapes
+        neon = np.array(th.get("neon", (255, 60, 100)), np.float32) / 255
+        border_col = border_col * np.float32(1 - st.open) + neon * np.float32(st.open)
+    col = np.where(is_border[..., None], border_col, col)
     out = col * (line * bright * vis)[..., None]
     if lum is not None and f_mix > 0.01:
         # the picture also glows faintly between the lines, like the reference
@@ -283,7 +292,14 @@ def _draw_rings(st: FrameState, env: float, beat: float, idx: int = 0) -> np.nda
     r_border = sc.inner_r + (st.removed - st.s_disp) * sc.spacing
     inside = r < np.float32(r_border - 2.5)
     out[inside] = np.array(th["core"], np.float32) / 255
-    out[inside & g["core_sparkle"]] += np.float32((0.1 + 0.9 * st.open) * (0.6 + 0.4 * beat))
+    if not CLEAN_SCENE:
+        out[inside & g["core_sparkle"]] += np.float32((0.1 + 0.9 * st.open) * (0.6 + 0.4 * beat))
+    elif st.open > 0.02:
+        # neon glow hugging the border on both sides while the ball breaks out
+        neon = np.array(th.get("neon", (255, 60, 100)), np.float32) / 255
+        dr = r - np.float32(r_border)
+        glow = np.exp(-(dr / np.where(dr < 0, np.float32(7.0), np.float32(16.0))) ** 2)
+        out += neon * (glow * np.float32(0.75 * st.open * (0.85 + 0.15 * beat)))[..., None]
     return out
 
 
@@ -330,6 +346,9 @@ def _hue_rgb(h: float, v: float = 1.0, s: float = 0.8) -> tuple:
 
 
 def _trail_color(hue: float, i: int, f: float) -> tuple:
+    if BALL_STYLE == "white":                    # soft white comet tail
+        v = int(255 * (0.15 + 0.85 * f * f))
+        return (v, v, v)
     style = _G["fx"].get("trail", "comet")
     if style == "rainbow":
         return _hue_rgb((hue + i * 0.08) % 1.0, 0.3 + 0.7 * f, 0.9)
@@ -349,7 +368,7 @@ def _draw_sprites(st: FrameState) -> np.ndarray:
     cx, cy = g["cx"], g["cy"]
     th_c = g["theme"]["c"]
     z = g.get("zoom", 1.0)
-    for x, y, life, size in st.particles:
+    for x, y, life, size in (() if BALL_STYLE == "white" else st.particles):
         x, y = x * z, y * z
         s = size * (0.4 + 0.6 * life)
         col = tuple(int(v * life) for v in th_c)
@@ -373,9 +392,9 @@ def _draw_sprites(st: FrameState) -> np.ndarray:
 
 def _draw_trail(d: ImageDraw.ImageDraw, trail: tuple, hue: float, radius: float, z: float) -> None:
     cx, cy = _G["cx"], _G["cy"]
-    pts = trail[:10]
+    pts = trail[:16] if BALL_STYLE == "white" else trail[:10]
     n = len(pts)
-    thick = 2.2 if _G["fx"].get("trail") in ("glow", "fire") else 1.7
+    thick = 1.9 if BALL_STYLE == "white" else (2.2 if _G["fx"].get("trail") in ("glow", "fire") else 1.7)
     for i in range(n - 1, 0, -1):
         f = 1 - i / n
         (x0, y0), (x1, y1) = (pts[i][0] * z, pts[i][1] * z), (pts[i - 1][0] * z, pts[i - 1][1] * z)
@@ -385,21 +404,17 @@ def _draw_trail(d: ImageDraw.ImageDraw, trail: tuple, hue: float, radius: float,
 
 def _draw_ball(d: ImageDraw.ImageDraw, bx: float, by: float, radius: float, hue: float,
                axis: float, a_s: float, b_s: float, openness: float, t: float) -> None:
-    """Squash/stretch ball with a white core and a spinning four-point sparkle."""
+    """Plain white glowing ball: a soft halo, then a squash/stretch white body.
+    The bloom pass turns the white into a glow, so no colours or sparkles are needed."""
     cx, cy = _G["cx"], _G["cy"]
     ca, sa = math.cos(axis), math.sin(axis)
-    for rad, col in ((radius, _hue_rgb(hue)), (radius * 0.5, (255, 255, 255))):
+    for rad, v in ((radius * 2.4, 40), (radius * 1.7, 90), (radius * 1.25, 170), (radius, 255)):
         pts = []
-        for k in range(24):
-            a = k / 24 * 2 * math.pi
+        for k in range(32):
+            a = k / 32 * 2 * math.pi
             ex, ey = math.cos(a) * rad * a_s, math.sin(a) * rad * b_s
             pts.append((cx + bx + ex * ca - ey * sa, cy + by + ex * sa + ey * ca))
-        d.polygon(pts, fill=col)
-    spike = radius + min(radius, 14.0) * (0.8 + 1.4 * openness)    # stays tidy on a big ball
-    for k in range(4):
-        a = t * 2.0 + k * math.pi / 2
-        d.line((cx + bx, cy + by, cx + bx + math.cos(a) * spike, cy + by + math.sin(a) * spike),
-               fill=_hue_rgb(hue, 0.9, 0.35), width=2)
+        d.polygon(pts, fill=(v, v, v))
 
 
 def _post(buf: np.ndarray, beat: float, idx: int = 0) -> np.ndarray:
