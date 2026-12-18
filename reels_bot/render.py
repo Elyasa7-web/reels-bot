@@ -28,6 +28,7 @@ FONT_CANDIDATES = [
     "DejaVuSans-Bold.ttf",
 ]
 BLOOM_SCALE = 4
+MUSIC_REACTIVE = True     # beat waves, bass-driven neon and ball glow, loudness-driven brightness
 CLEAN_SCENE = True        # no speed lines, dust, star dust or shake: smooth like the top reels
 BALL_STYLE = "white"      # "white": clean glowing ball (2026-12-18); "classic": coloured + sparkles
 
@@ -92,6 +93,9 @@ def render_frame(args: tuple[int, FrameState]) -> bytes:
     au = _G["audio"]
     j = min(idx, len(au["env"]) - 1)
     env, beat = float(au["env"][j]), float(au["beat"][j])
+    spec = au.get("spectrum")
+    bass = float(np.mean(spec[j, :3])) if spec is not None and len(spec) else 0.0
+    _G.update(beat_now=beat, bass=bass)
     if st.outro >= 0:
         buf = _draw_outro(j, st)
         # the counter stays on "0" through the burst, then the loop dissolves into "2000"
@@ -99,7 +103,7 @@ def render_frame(args: tuple[int, FrameState]) -> bytes:
     else:
         fin = _G["fx"].get("finale_start", 10 ** 9)
         push = 0.07 * _smooth((idx - fin) / (_G["fx"].get("fps", 60) * 6.0))  # slow finale push-in
-        zoom = 1.0 + 0.022 * beat + 0.03 * max(0.0, 1 - st.shock_age / 0.5) + push
+        zoom = 1.0 + (0.032 if MUSIC_REACTIVE else 0.022) * beat + 0.03 * max(0.0, 1 - st.shock_age / 0.5) + push
         _G["zoom"] = zoom
         buf = _draw_rings(st, env, beat, idx)
         _draw_ripples(buf, st)
@@ -257,7 +261,10 @@ def _draw_rings(st: FrameState, env: float, beat: float, idx: int = 0) -> np.nda
     a, b, c = _palette(idx)
     col = a * (1 - m[..., None]) + b * m[..., None]
 
-    bright = np.float32(0.72 + 0.18 * env + 0.25 * beat + 0.15 * st.hit_flash) * g["falloff"]
+    if MUSIC_REACTIVE:          # quiet verse = dim, loud chorus = bright, every beat = flash
+        bright = np.float32(0.64 + 0.34 * env + 0.32 * beat + 0.15 * st.hit_flash) * g["falloff"]
+    else:
+        bright = np.float32(0.72 + 0.18 * env + 0.25 * beat + 0.15 * st.hit_flash) * g["falloff"]
     # slow "breathing" dark bands travelling outward (strongest while trapped)
     band = 0.5 + 0.5 * np.sin(r * np.float32(0.0105) - np.float32(st.t * 1.7))
     depth = 0.3 if CLEAN_SCENE else 0.6                   # lighter, calmer bands on the clean look
@@ -290,6 +297,12 @@ def _draw_rings(st: FrameState, env: float, beat: float, idx: int = 0) -> np.nda
 
     # dark core inside the border ring, with "star dust" that shows while escaping
     r_border = sc.inner_r + (st.removed - st.s_disp) * sc.spacing
+    if MUSIC_REACTIVE and beat > 0.04:
+        # every beat sends a light wave from the core out through the rings
+        age = math.log(beat) / math.log(0.82) / g["fx"].get("fps", 60)        # seconds since the beat
+        rw = np.float32(r_border + 40 + age * 1600.0)
+        wave = np.exp(-((r - rw) / np.float32(55.0 + age * 120)) ** 2) * np.float32(1.3 * beat)
+        out *= (np.float32(1.0) + wave)[..., None]
     inside = r < np.float32(r_border - 2.5)
     out[inside] = np.array(th["core"], np.float32) / 255
     if not CLEAN_SCENE:
@@ -298,8 +311,11 @@ def _draw_rings(st: FrameState, env: float, beat: float, idx: int = 0) -> np.nda
         # neon glow hugging the border on both sides while the ball breaks out
         neon = np.array(th.get("neon", (255, 60, 100)), np.float32) / 255
         dr = r - np.float32(r_border)
-        glow = np.exp(-(dr / np.where(dr < 0, np.float32(7.0), np.float32(16.0))) ** 2)
-        out += neon * (glow * np.float32(0.75 * st.open * (0.85 + 0.15 * beat)))[..., None]
+        bass = g.get("bass", 0.0) if MUSIC_REACTIVE else 0.0
+        spread = np.float32(1.0 + 1.1 * bass)                     # the kick drum fattens the neon
+        glow = np.exp(-(dr / (np.where(dr < 0, np.float32(7.0), np.float32(16.0)) * spread)) ** 2)
+        amp = 0.75 * st.open * ((0.65 + 0.5 * bass + 0.3 * beat) if MUSIC_REACTIVE else (0.85 + 0.15 * beat))
+        out += neon * (glow * np.float32(amp))[..., None]
     return out
 
 
@@ -408,7 +424,8 @@ def _draw_ball(d: ImageDraw.ImageDraw, bx: float, by: float, radius: float, hue:
     The bloom pass turns the white into a glow, so no colours or sparkles are needed."""
     cx, cy = _G["cx"], _G["cy"]
     ca, sa = math.cos(axis), math.sin(axis)
-    for rad, v in ((radius * 2.4, 40), (radius * 1.7, 90), (radius * 1.25, 170), (radius, 255)):
+    pulse = 1.0 + (0.45 * _G.get("beat_now", 0.0) if MUSIC_REACTIVE else 0.0)   # glow swells on the beat
+    for rad, v in ((radius * 2.4 * pulse, 40), (radius * 1.7 * pulse, 90), (radius * 1.25, 170), (radius, 255)):
         pts = []
         for k in range(32):
             a = k / 32 * 2 * math.pi
