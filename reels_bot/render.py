@@ -395,19 +395,30 @@ def _draw_sprites(st: FrameState) -> np.ndarray:
             continue
         hue2 = (st.hue + 0.5) % 1.0
         _draw_trail(d, trail, hue2, radius, z)
-        _draw_ball(d, x * z, y * z, radius, hue2, bdir, 1.18, 0.88, st.open, st.t + 1.0)
+        if BALL_STYLE != "white":
+            _draw_ball(d, x * z, y * z, radius, hue2, bdir, 1.18, 0.88, st.open, st.t + 1.0)
     _draw_trail(d, st.trail, st.hue, radius, z)
     # squash on impact (flattened along the wall normal), stretch along velocity in flight
     if st.squash > 0.05:
         axis, a_s, b_s = st.squash_ang, 1 - 0.38 * st.squash, 1 + 0.3 * st.squash
     else:
         axis, a_s, b_s = st.ball_dir, 1.18, 0.88
+    if BALL_STYLE == "white":
+        buf = np.asarray(img, np.float32) / 255
+        for x, y, bdir, _trail in st.extra:             # other balls: same orb, no squash
+            if not math.isnan(x):
+                _paint_orb(buf, x * z, y * z, radius, bdir, 1.18, 0.88)
+        _paint_orb(buf, st.ball[0] * z, st.ball[1] * z, radius, axis, a_s, b_s)
+        return buf
     _draw_ball(d, st.ball[0] * z, st.ball[1] * z, radius, st.hue, axis, a_s, b_s, st.open, st.t)
     return np.asarray(img, np.float32) / 255
 
 
 def _draw_trail(d: ImageDraw.ImageDraw, trail: tuple, hue: float, radius: float, z: float) -> None:
     cx, cy = _G["cx"], _G["cy"]
+    if BALL_STYLE == "white":
+        _draw_comet(d, trail[:18], radius, z)
+        return
     pts = trail[:16] if BALL_STYLE == "white" else trail[:10]
     n = len(pts)
     thick = 1.9 if BALL_STYLE == "white" else (2.2 if _G["fx"].get("trail") in ("glow", "fire") else 1.7)
@@ -416,6 +427,48 @@ def _draw_trail(d: ImageDraw.ImageDraw, trail: tuple, hue: float, radius: float,
         (x0, y0), (x1, y1) = (pts[i][0] * z, pts[i][1] * z), (pts[i - 1][0] * z, pts[i - 1][1] * z)
         d.line((cx + x0, cy + y0, cx + x1, cy + y1), fill=_trail_color(hue, i, f),
                width=max(2, int(radius * thick * f)))
+
+
+def _draw_comet(d: ImageDraw.ImageDraw, pts: tuple, radius: float, z: float) -> None:
+    """Smooth comet tail: overlapping discs along the path, shrinking and fading."""
+    cx, cy = _G["cx"], _G["cy"]
+    n = len(pts)
+    for i in range(n - 1, 0, -1):
+        (x0, y0), (x1, y1) = pts[i], pts[i - 1]
+        for k in range(4):                                   # 4 discs per segment: no gaps
+            q = k / 4
+            f = 1 - (i - q) / n                              # 1 at the ball, 0 at the tail end
+            x, y = (x0 + (x1 - x0) * q) * z, (y0 + (y1 - y0) * q) * z
+            rr = radius * (0.25 + 0.65 * f)
+            v = int(255 * (0.08 + 0.7 * f ** 1.6))
+            d.ellipse((cx + x - rr, cy + y - rr, cx + x + rr, cy + y + rr), fill=(v, v, v))
+
+
+def _paint_orb(buf: np.ndarray, bx: float, by: float, radius: float,
+               axis: float, a_s: float, b_s: float) -> None:
+    """Glowing orb drawn per pixel: crisp white body with an anti-aliased edge, a soft
+    white halo and a wider halo tinted with the theme's neon. Swells on the beat."""
+    g = _G
+    px, py = g["cx"] + bx, g["cy"] + by
+    pulse = np.float32(1.0 + (0.5 * g.get("beat_now", 0.0) if MUSIC_REACTIVE else 0.0))
+    ext = int(radius * 4.2 * float(pulse) * 2.6) + 2         # wide halo has faded to ~0 at the edge
+    x0, x1 = max(0, int(px) - ext), min(g["w"], int(px) + ext)
+    y0, y1 = max(0, int(py) - ext), min(g["h"], int(py) + ext)
+    if x0 >= x1 or y0 >= y1:
+        return
+    ys, xs = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    dx, dy = xs - np.float32(px), ys - np.float32(py)
+    ca, sa = np.float32(math.cos(axis)), np.float32(math.sin(axis))
+    u, v = (dx * ca + dy * sa) / np.float32(a_s), (-dx * sa + dy * ca) / np.float32(b_s)
+    dist = np.sqrt(u * u + v * v)
+    body = np.clip(np.float32(radius) - dist + 0.5, 0, 1)
+    halo = np.exp(-(dist / np.float32(radius * 1.7 * pulse)) ** 2) * np.float32(0.75)
+    wide = np.exp(-(dist / np.float32(radius * 4.2 * pulse)) ** 2) * np.float32(0.28)
+    neon = np.array(g["theme"].get("neon", (255, 60, 100)), np.float32) / 255
+    tint = neon * 0.55 + 0.45                                 # light neon, never a flat colour
+    col = (body + halo)[..., None] * np.float32(1.05) + wide[..., None] * tint
+    patch = buf[y0:y1, x0:x1]
+    np.maximum(patch, col, out=patch)
 
 
 def _draw_ball(d: ImageDraw.ImageDraw, bx: float, by: float, radius: float, hue: float,
