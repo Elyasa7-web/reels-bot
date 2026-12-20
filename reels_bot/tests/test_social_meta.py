@@ -1,3 +1,4 @@
+import json
 import random
 import sys
 from pathlib import Path
@@ -16,9 +17,9 @@ def test_instagram_caption_has_song_and_at_most_5_hashtags():
     assert len([w for w in cap.split() if w.startswith("#")]) <= 5
 
 
-def test_youtube_title_ends_with_shorts_and_fits_limit_even_for_long_names():
+def test_youtube_title_has_no_hashtag_and_fits_limit_even_for_long_names():
     title = _meta(stem="X" * 300)["youtube"]["title"]
-    assert len(title) <= 100 and title.endswith("#shorts")
+    assert len(title) <= 95 and "#" not in title and title.endswith("…")
     title = _meta()["youtube"]["title"]                 # searchable words first, then the song
     assert "42" in title and "Rings" in title and "Artist - Song" in title
 
@@ -30,7 +31,7 @@ def test_long_story_goes_to_youtube_only_short_captions_elsewhere():
                           "hexagon", story)
     assert story["title"] in m["youtube"]["description"]
     assert story["title"] not in m["instagram"]["caption"] and story["title"] not in m["tiktok"]["caption"]
-    assert "Hexagon" in m["youtube"]["title"] and "hexagon rings" in m["youtube"]["tags"]
+    assert "Hexagon" in m["youtube"]["title"]
     assert m["instagram"]["caption"].startswith("Part 7 · ")             # series number stays first
 
 
@@ -44,9 +45,21 @@ def test_story_pick_fits_the_video_and_skips_recent_ones():
     assert stories.pick(rnd, ["any"], recent=every)["id"] in every     # all used → still picks
 
 
-def test_youtube_tags_stay_under_api_limit():
-    tags = _meta()["youtube"]["tags"]
-    assert sum(len(t) + 1 for t in tags) <= 500 and "ball simulation" in tags
+def test_youtube_gets_no_hidden_tags(tmp_path, monkeypatch):
+    import publish_social
+    assert "tags" not in _meta()["youtube"]
+    sent = []
+
+    def fake_http(method, url, body=None, headers=None, **_kw):
+        sent.append(body)
+        return (200, {"Location": "https://upload"}, b"") if method == "POST" else (200, {}, b'{"id": "abc"}')
+
+    monkeypatch.setattr(publish_social, "_bot", lambda *a, **k: {"access_token": "test"})
+    monkeypatch.setattr(publish_social, "_http", fake_http)
+    mp4 = tmp_path / "v.mp4"
+    mp4.write_bytes(b"x")
+    assert publish_social.post_youtube(mp4, "Title", "Text") == "abc"
+    assert "tags" not in json.loads(sent[0])["snippet"]
 
 
 def test_tiktok_caption_starts_hashtags_with_fyp():

@@ -75,7 +75,7 @@ def post_instagram(video_url: str, caption: str, cover_ms: int | None = None) ->
     print("instagram: timed out waiting for processing")
 
 
-def post_youtube(path: Path, title: str, description: str, tags: list[str] | None = None,
+def post_youtube(path: Path, title: str, description: str,
                  category: str = "24") -> str | None:
     res = _bot("GET", "social/yt-token")
     if res.get("skipped"):
@@ -87,7 +87,7 @@ def post_youtube(path: Path, title: str, description: str, tags: list[str] | Non
         return
     meta = {
         "snippet": {"title": title[:95], "description": description[:4900],
-                    "tags": tags or ["shorts", "satisfying", "ballsimulation"], "categoryId": category},
+                    "categoryId": category},
         "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False},
     }
     size = path.stat().st_size
@@ -220,8 +220,8 @@ def main() -> None:
         except Exception as exc:  # noqa: BLE001 — never fail the workflow
             print("instagram error:", exc)
         try:
-            vid = post_youtube(mp4, yt.get("title", f"{hook} #shorts"), yt.get("description", caption),
-                               yt.get("tags"), yt.get("categoryId", "24"))
+            vid = post_youtube(mp4, yt.get("title", hook), yt.get("description", caption),
+                               yt.get("categoryId", "24"))
             stats.record_post(mp4.name, "youtube", vid)
             comment_youtube(vid, meta.get("first_comment", ""))
         except Exception as exc:  # noqa: BLE001

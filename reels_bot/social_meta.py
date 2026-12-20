@@ -3,8 +3,9 @@
 Each platform rewards different things, so one caption does not fit all:
   Instagram Reels  - SHORT: one mood line + the song + 5 hashtags (what the big accounts
                      in this niche post); the comment question goes into `first_comment`.
-  YouTube Shorts   - searchable title (<=100 chars, ends with #shorts), a long
-                     description with the story read, and hidden keyword tags.
+  YouTube Shorts   - searchable title without hashtags and a long description with the
+                     story read. No hidden tags: they barely matter for discovery, and
+                     most rival ball videos keep hashtags out of the title too.
   TikTok           - the same short caption as Instagram.
 The result is written next to the video as <name>.social.json and read by
 publish_social.py. The plain <name>.txt caption stays for the phone panel.
@@ -17,11 +18,10 @@ from pathlib import Path
 
 ACCOUNT = "@whisperr.music"
 IG_MAX_TAGS = 5
-YT_TITLE_MAX = 100
+YT_TITLE_MAX = 95                 # API limit is 100; publish_social cuts at 95
 IG_CAPTION_MAX = 2200
 TT_CAPTION_MAX = 2200
 YT_DESC_MAX = 4800                # API limit is 5000 bytes
-YT_TAGS_MAX_CHARS = 480          # API limit is 500; keep a margin for separators
 
 SHORT_TAGS = ["#satisfying", "#oddlysatisfying", "#ballsimulation", "#fyp", "#viral"]
 # One short, relatable line on top of the post: it sets the song's mood instead of
@@ -49,10 +49,6 @@ MOOD_LINES = [
     "every ring on the beat 🥁",
 ]
 BASE_YT_HASHTAGS = ["#shorts", "#satisfying", "#ballsimulation"]
-YT_KEYWORDS = [
-    "ball simulation", "ring escape", "satisfying", "oddly satisfying", "bouncing ball",
-    "physics simulation", "satisfying video", "music visualizer", "sped up", "shorts",
-]
 # Every post asks for the next song: comments push reach, and the answers fill the queue.
 SONG_ASKS = [
     "🎶 Which song should be next? Write it in the comments 👇",
@@ -79,24 +75,12 @@ def _dedupe(tags: list[str]) -> list[str]:
 
 
 def _fit_title(hook: str, song: str) -> str:
-    """'<Hook> | <song> #shorts', trimmed so it never exceeds the YouTube limit."""
-    suffix = " #shorts"
-    title = f"{hook} | {song}{suffix}"
+    """'<Hook> | <song>', trimmed so it never exceeds the YouTube limit."""
+    title = f"{hook} | {song}"
     if len(title) <= YT_TITLE_MAX:
         return title
-    room = YT_TITLE_MAX - len(suffix) - len(hook) - 4
-    return f"{hook} | {song[:max(room, 0)].rstrip()}…{suffix}"[:YT_TITLE_MAX]
-
-
-def _yt_tags(song: str, genre_words: list[str], shape: str = "circle") -> list[str]:
-    extra = [f"{shape} rings", f"{shape} ball escape"] if shape != "circle" else []
-    tags, used = [], 0
-    for t in _dedupe([song.lower()] + extra + genre_words + YT_KEYWORDS):
-        if used + len(t) + 1 > YT_TAGS_MAX_CHARS:
-            break
-        tags.append(t)
-        used += len(t) + 1
-    return tags
+    room = YT_TITLE_MAX - len(hook) - 4
+    return f"{hook} | {song[:max(room, 0)].rstrip()}…"[:YT_TITLE_MAX]
 
 
 # Searchable YouTube titles: the words people type ("satisfying", "ball", "rings")
@@ -146,7 +130,6 @@ def build(hook: str, track_stem: str, speed: float, rings: int,
     `story` is a long read (stories.py) that keeps people on the post while it loops."""
     song = _song_label(track_stem, speed)
     day = f"Part {episode} · " if episode else ""
-    genre_words = [t.lstrip("#") for t in genre_tags]
     short = f"{day}{rnd.choice(MOOD_LINES)}\n{song}\n\n{' '.join(SHORT_TAGS[:IG_MAX_TAGS])}"
     yt_hashtags = _dedupe(BASE_YT_HASHTAGS + genre_tags[:2])
     title = rnd.choice(YT_TITLES_TWO if balls > 1 else YT_TITLES).format(rings=rings, shape=_shape_word(shape))
@@ -160,7 +143,6 @@ def build(hook: str, track_stem: str, speed: float, rings: int,
             "title": _fit_title(f"{day}{title}", song),
             "description": _assemble([hook, info, f"{ask}\n{rnd.choice(YT_CTAS)}", " ".join(yt_hashtags)],
                                      YT_DESC_MAX, story, 1),
-            "tags": _yt_tags(song, genre_words, shape),
             "categoryId": "24",                          # Entertainment
         },
         "tiktok": {"caption": short[:TT_CAPTION_MAX]},
