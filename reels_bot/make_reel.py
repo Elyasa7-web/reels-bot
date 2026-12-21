@@ -104,7 +104,7 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     log.info("game mode: %s, ball %dpx (%s), rings: %s", mode, ball_r, variant, shape)
     scene = Scene(
         rings=sum(w.rings for w in windows),
-        inner_r=cfg["inner_radius_px"], spacing=random.uniform(9.0, 12.0),
+        inner_r=cfg["inner_radius_px"], spacing=cfg["ring_spacing_px"] * random.uniform(0.95, 1.15),
         ball_r=ball_r, ball_speed=cfg["ball_speed_px_s"],
         hw=random.uniform(0.27, 0.38), seed=rnd.randrange(1 << 30),
         offsets=tuple(offsets.tolist()), gravity=mode_gravity,
@@ -129,8 +129,8 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     foot_file = base.with_suffix(".footage.npy")
     episode = _next_episode(history) if opts.remove_song or opts.preview else None   # daily series number
     fx["episode"] = episode
-    fx["hook"] = stats.weighted_choice(cfg.get("hook_overlays") or [""], "hook")
-    fx["theme2"] = random.choice([t for t in render.THEMES if t != theme])    # drop colour shift
+    fx["hook"] = stats.weighted_choice(cfg.get("hook_overlays") or [""], "hook") if render.SHOW_HOOK else ""
+    fx["theme2"] = theme                                               # one colour from start to end
     fx["finale_start"] = windows[-1].start
     fx["trail"] = stats.weighted_choice(["comet", "rainbow", "fire", "glow"], "trail")
     fx["first_state"] = states[0]
@@ -250,8 +250,7 @@ def _game_mode(cfg: dict, forced: str | None = None) -> tuple[str, tuple, int]:
     gx, gy = GAME_MODES[mode]
     if mode == "sideways" and random.random() < 0.5:
         gx = -gx
-    ball_r = random.choice([8, 10, 10, 12, 14])
-    return mode, (gx, gy), ball_r
+    return mode, (gx, gy), cfg.get("ball_radius_px", 16)
 
 
 def _choose_speed(cfg: dict, opts: argparse.Namespace) -> float:

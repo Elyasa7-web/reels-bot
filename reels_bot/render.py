@@ -10,26 +10,39 @@ from PIL import Image, ImageDraw, ImageFont
 from scipy.ndimage import gaussian_filter
 
 import effects
+import look
 from sim import FrameState, Scene, shape_norm, wall_scale
 
+# fill = ring colour, trap = border light while the ball is inside, neon = while it escapes
 THEMES = {
-    "aurora": {"a": (40, 230, 190), "b": (170, 100, 255), "c": (70, 150, 255), "glow": 0.22, "core": (8, 12, 28), "neon": (255, 60, 170)},
-    "gold":   {"a": (255, 185, 70), "b": (255, 130, 35), "c": (255, 235, 175), "glow": 0.8, "core": (22, 14, 6), "neon": (255, 70, 60)},
-    "mono":   {"a": (235, 235, 245), "b": (190, 170, 220), "c": (150, 200, 190), "glow": 0.12, "core": (6, 8, 8), "neon": (255, 45, 95)},
-    "sunset": {"a": (255, 90, 140), "b": (255, 170, 60), "c": (150, 80, 255), "glow": 0.4, "core": (20, 6, 16), "neon": (70, 220, 255)},
-    "neon":   {"a": (0, 240, 255), "b": (255, 40, 200), "c": (120, 255, 120), "glow": 0.3, "core": (6, 4, 16), "neon": (255, 255, 255)},
-    "ice":    {"a": (210, 240, 255), "b": (90, 170, 255), "c": (255, 255, 255), "glow": 0.35, "core": (4, 10, 20), "neon": (255, 60, 140)},
-    "ember":  {"a": (255, 70, 40), "b": (255, 160, 60), "c": (255, 220, 120), "glow": 0.55, "core": (18, 4, 2), "neon": (255, 235, 200)},
+    "aurora": {"a": (40, 230, 190), "b": (170, 100, 255), "c": (70, 150, 255), "glow": 0.22, "core": (8, 12, 28),
+               "fill": (22, 120, 125), "trap": (255, 150, 50), "neon": (255, 45, 100)},
+    "gold":   {"a": (255, 185, 70), "b": (255, 130, 35), "c": (255, 235, 175), "glow": 0.8, "core": (22, 14, 6),
+               "fill": (165, 95, 22), "trap": (110, 190, 255), "neon": (255, 50, 50)},
+    "mono":   {"a": (235, 235, 245), "b": (190, 170, 220), "c": (150, 200, 190), "glow": 0.12, "core": (6, 8, 8),
+               "fill": (88, 90, 125), "trap": (255, 150, 55), "neon": (255, 45, 95)},
+    "sunset": {"a": (255, 90, 140), "b": (255, 170, 60), "c": (150, 80, 255), "glow": 0.4, "core": (20, 6, 16),
+               "fill": (165, 42, 92), "trap": (255, 175, 70), "neon": (70, 220, 255)},
+    "neon":   {"a": (0, 240, 255), "b": (255, 40, 200), "c": (120, 255, 120), "glow": 0.3, "core": (6, 4, 16),
+               "fill": (82, 42, 165), "trap": (255, 70, 190), "neon": (40, 235, 255)},
+    "ice":    {"a": (210, 240, 255), "b": (90, 170, 255), "c": (255, 255, 255), "glow": 0.35, "core": (4, 10, 20),
+               "fill": (32, 88, 165), "trap": (255, 155, 60), "neon": (255, 55, 130)},
+    "ember":  {"a": (255, 70, 40), "b": (255, 160, 60), "c": (255, 220, 120), "glow": 0.55, "core": (18, 4, 2),
+               "fill": (155, 38, 24), "trap": (255, 190, 80), "neon": (255, 235, 200)},
 }
 FONT_CANDIDATES = [
     str(Path(__file__).with_name("fonts") / "counter.ttf"),          # bundled font (optional)
-    "C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf",  # Windows
+    "C:/Windows/Fonts/arialbd.ttf", "C:/Windows/Fonts/segoeuib.ttf",  # Windows
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",    # GitHub Actions: same shapes as Arial
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",            # Linux / GitHub Actions
     "DejaVuSans-Bold.ttf",
 ]
 BLOOM_SCALE = 4
 MUSIC_REACTIVE = True     # beat waves, bass-driven neon and ball glow, loudness-driven brightness
 CLEAN_SCENE = True        # no speed lines, dust, star dust or shake: smooth like the top reels
+SHOW_PROGRESS = False     # thin bar at the top
+SHOW_HOOK = False         # opening text ("WAIT FOR THE DROP")
+BLOOM_FROM = 0.85         # only the ball and the border glow; the filled rings stay crisp
 BALL_STYLE = "white"      # "white": clean glowing ball (2026-12-18); "classic": coloured + sparkles
 
 _G: dict = {}  # per-process cache (grids, noise, theme, font)
@@ -57,6 +70,9 @@ def init_worker(w: int, h: int, scene: Scene, theme_name: str, audio: dict, fx: 
         cols2=[np.array(THEMES[fx.get("theme2", theme_name)][x], np.float32) / 255 for x in "abc"],
         footage=np.load(fx["footage"], mmap_mode="r") if fx.get("footage") else None,
         dust=_make_dust(scene.seed),
+        stars=look.make_stars(h, w, scene.seed),
+        tear_l=look.ragged_edges(len(scene.offsets), np.random.default_rng(scene.seed + 11)),
+        tear_r=look.ragged_edges(len(scene.offsets), np.random.default_rng(scene.seed + 12)),
         grain=effects.make_grain(h, w, scene.seed),
         fonts={},
     )
@@ -107,8 +123,7 @@ def render_frame(args: tuple[int, FrameState]) -> bytes:
         _G["zoom"] = zoom
         buf = _draw_rings(st, env, beat, idx)
         _draw_ripples(buf, st)
-        if not CLEAN_SCENE:
-            _draw_dust(buf, st, beat)
+        _draw_dust(buf, st, beat)
         buf = np.maximum(buf, _draw_sprites(st))
         if not CLEAN_SCENE:
             _add_speed_lines(buf, st, idx)
@@ -117,7 +132,8 @@ def render_frame(args: tuple[int, FrameState]) -> bytes:
         if shake > 0.6:
             rng = np.random.default_rng(idx)
             buf = np.roll(buf, (int(rng.uniform(-shake, shake)), int(rng.uniform(-shake, shake))), axis=(0, 1))
-        buf = effects.impact_punch(buf, effects.punch_amount(st.shock_age))
+        if not CLEAN_SCENE:                       # no RGB split / white flash on the clean look
+            buf = effects.impact_punch(buf, effects.punch_amount(st.shock_age))
     buf = _post(buf, beat, idx)
     img = Image.fromarray(buf, "RGB")
     _draw_overlays(img, st, idx)
@@ -127,7 +143,7 @@ def render_frame(args: tuple[int, FrameState]) -> bytes:
             pop = 1.6 * max(0.0, 1 - st.outro / 0.25)                 # "0" slams in with the burst
         ImageDraw.Draw(img).text((_G["cx"], _G["cy"]), text, font=_font(120 * (1 + 0.22 * pop)),
                                  fill=(255, 255, 255), anchor="mm", stroke_width=2, stroke_fill=(0, 0, 0))
-        if st.outro < 0:
+        if SHOW_HOOK and st.outro < 0:
             _draw_hook(img, st.t)
     # seamless loop: the last moments dissolve into the very first frame
     loop = _G["fx"].get("loop_from", 2.0)
@@ -150,7 +166,7 @@ def _draw_overlays(img: Image.Image, st: FrameState, idx: int) -> None:
     """Thin progress bar and the series badge — no other text: a clean screen keeps the
     eye on the counter (mid-video captions like "ALMOST FREE…" were dropped)."""
     sc, fx = _G["scene"], _G["fx"]
-    if st.outro < 0:
+    if SHOW_PROGRESS and st.outro < 0:
         pal = _palette(idx)
         ca, cb = (tuple(int(255 * min(1.0, float(v))) for v in pal[k]) for k in (0, 1))
         # s_disp is continuous, so the bar glides instead of jumping ring by ring
@@ -237,86 +253,8 @@ def _footage_lum(idx: int) -> np.ndarray | None:
 
 
 def _draw_rings(st: FrameState, env: float, beat: float, idx: int = 0) -> np.ndarray:
-    """Ring k sits at radius inner_r + (k - s_disp) * spacing. The innermost living
-    ring (k == removed) is the bright border of the core and has a gap too — the
-    ball breaks out through it."""
-    g, sc, th = _G, _G["scene"], _G["theme"]
-    theta = g["theta"]
-    r = g["r"] * np.float32(1.0 / g.get("zoom", 1.0))        # beat zoom pulse
-    sp = np.float32(sc.spacing)
-    u = (r - sc.inner_r) / sp + np.float32(st.s_disp)
-    kf = np.floor(u + 0.5)
-    k = kf.astype(np.int32)
-    dist = (u - kf) * sp                                   # px from ring centre line
-    is_border = k == st.removed
-    width = np.where(is_border, np.float32(3.2), np.float32(1.1 if CLEAN_SCENE else 1.45))
-    line = np.exp(-(dist / width) ** 2)
-    gap_c = np.float32(st.rot) + g["offs"][np.clip(k, 0, len(g["offs"]) - 1)]
-    diff = np.abs(np.mod(theta - gap_c + np.float32(math.pi), np.float32(2 * math.pi)) - np.float32(math.pi))
-    edge = np.clip((diff - np.float32(st.hw)) * r / np.float32(1.2), 0, 1)   # AA gap edge
-    alive = (k >= st.removed) & (k < sc.rings)
-    vis = alive * edge
-
-    m = 0.5 + 0.5 * np.sin(kf * np.float32(0.06) + np.float32(st.t * 0.8))
-    a, b, c = _palette(idx)
-    col = a * (1 - m[..., None]) + b * m[..., None]
-
-    if MUSIC_REACTIVE:          # quiet verse = dim, loud chorus = bright, every beat = flash
-        bright = np.float32(0.64 + 0.34 * env + 0.32 * beat + 0.15 * st.hit_flash) * g["falloff"]
-    else:
-        bright = np.float32(0.72 + 0.18 * env + 0.25 * beat + 0.15 * st.hit_flash) * g["falloff"]
-    # slow "breathing" dark bands travelling outward (strongest while trapped)
-    band = 0.5 + 0.5 * np.sin(r * np.float32(0.0105) - np.float32(st.t * 1.7))
-    depth = 0.3 if CLEAN_SCENE else 0.6                   # lighter, calmer bands on the clean look
-    bright = bright * (np.float32(1.0) - np.float32(depth * (1 - 0.5 * st.open)) * band)
-    # footage plays through the ring lines while escaping
-    lum = _footage_lum(idx)
-    f_mix = np.float32(g["fx"].get("footage_strength", 0.9) * st.open)
-    if lum is not None and f_mix > 0.01:
-        bright = bright * ((1 - f_mix) + f_mix * (0.05 + 1.6 * lum))
-        col = col * (1 - 0.55 * f_mix) + np.float32(0.55 * f_mix)       # lean toward neutral gray
-    bright = np.where(is_border, np.float32(1.35 + 0.3 * beat + 0.3 * st.hit_flash), bright)
-    border_col = c * 0.2 + 0.8                                      # border ring: near white
-    if CLEAN_SCENE:                                                 # …turning neon while it escapes
-        neon = np.array(th.get("neon", (255, 60, 100)), np.float32) / 255
-        border_col = border_col * np.float32(1 - st.open) + neon * np.float32(st.open)
-    col = np.where(is_border[..., None], border_col, col)
-    out = col * (line * bright * vis)[..., None]
-    if lum is not None and f_mix > 0.01:
-        # the picture also glows faintly between the lines, like the reference
-        out += (np.float32(0.28) * f_mix * lum * lum * vis)[..., None]
-    halo = np.float32(th["glow"] * 0.35 * (0.4 + 0.6 * env + 0.4 * beat)) * g["glow_base"]
-    out += col * (halo * alive)[..., None]
-
-    # shockwave: a bright ring racing outward when the ball breaks out
-    if st.shock_age < 0.9:
-        r_b = sc.inner_r + (st.removed - st.s_disp) * sc.spacing
-        rs = np.float32(r_b + st.shock_age * 1500.0)
-        wave = np.exp(-((r - rs) / np.float32(26.0)) ** 2) * np.float32(0.9 * (1 - st.shock_age / 0.9))
-        out += (np.float32(0.6) + 0.4 * c) * (wave * alive)[..., None]
-
-    # dark core inside the border ring, with "star dust" that shows while escaping
-    r_border = sc.inner_r + (st.removed - st.s_disp) * sc.spacing
-    if MUSIC_REACTIVE and beat > 0.04:
-        # every beat sends a light wave from the core out through the rings
-        age = math.log(beat) / math.log(0.82) / g["fx"].get("fps", 60)        # seconds since the beat
-        rw = np.float32(r_border + 40 + age * 1600.0)
-        wave = np.exp(-((r - rw) / np.float32(55.0 + age * 120)) ** 2) * np.float32(1.3 * beat)
-        out *= (np.float32(1.0) + wave)[..., None]
-    inside = r < np.float32(r_border - 2.5)
-    out[inside] = np.array(th["core"], np.float32) / 255
-    if not CLEAN_SCENE:
-        out[inside & g["core_sparkle"]] += np.float32((0.1 + 0.9 * st.open) * (0.6 + 0.4 * beat))
-    elif st.open > 0.02:
-        # neon glow hugging the border on both sides while the ball breaks out
-        neon = np.array(th.get("neon", (255, 60, 100)), np.float32) / 255
-        dr = r - np.float32(r_border)
-        bass = g.get("bass", 0.0) if MUSIC_REACTIVE else 0.0
-        spread = np.float32(1.0 + 1.1 * bass)                     # the kick drum fattens the neon
-        glow = np.exp(-(dr / (np.where(dr < 0, np.float32(7.0), np.float32(16.0)) * spread)) ** 2)
-        amp = 0.75 * st.open * ((0.65 + 0.5 * bass + 0.3 * beat) if MUSIC_REACTIVE else (0.85 + 0.15 * beat))
-        out += neon * (glow * np.float32(amp))[..., None]
-    return out
+    mix = float(_G["fx"].get("footage_strength", 0.9) * st.open)
+    return look.draw_rings(_G, st, env, beat, _footage_lum(idx), mix)
 
 
 def _draw_ripples(buf: np.ndarray, st: FrameState) -> None:
@@ -324,7 +262,7 @@ def _draw_ripples(buf: np.ndarray, st: FrameState) -> None:
     if not st.impacts:
         return
     g, sc = _G, _G["scene"]
-    r_b = sc.inner_r + (st.removed - st.s_disp) * sc.spacing
+    r_b = sc.inner_r
     rr = g["ann_r"] / np.float32(g.get("zoom", 1.0))
     acc = np.zeros(len(rr), np.float32)
     for ang, age in st.impacts:
@@ -333,16 +271,18 @@ def _draw_ripples(buf: np.ndarray, st: FrameState) -> None:
         spread = np.float32(0.18 + age * 1.6)
         radial = np.exp(-((rr - np.float32(r_b - 2 + age * 70)) / np.float32(5 + age * 18)) ** 2)
         acc += np.exp(-(da / spread) ** 2) * radial * np.float32(life * 1.1)
-    c = g["cols"][2]
+    c = look.rim_colour(g["theme"], st.open)
     flat = buf.reshape(-1, 3)
-    flat[g["ann_idx"]] += acc[:, None] * (np.float32(0.55) + 0.45 * c)
+    flat[g["ann_idx"]] += acc[:, None] * (np.float32(0.15) + 0.6 * c)
 
 
 def _draw_dust(buf: np.ndarray, st: FrameState, beat: float) -> None:
     """Twinkling dust orbiting just outside the border ring (fades in while escaping)."""
-    strength = 0.25 + 0.75 * st.open
+    strength = 0.9 * st.open
+    if strength < 0.02:
+        return
     d, g, sc = _G["dust"], _G, _G["scene"]
-    r_border = sc.inner_r + (st.removed - st.s_disp) * sc.spacing
+    r_border = sc.inner_r
     ang = d["ang"] + d["spd"] * st.t
     rad = (r_border + 3 + d["off"] * (0.6 + 0.4 * st.open)) * g.get("zoom", 1.0)         * wall_scale(ang, sc.sides, sc.shape_phase)
     x = (g["cx"] + np.cos(ang) * rad).astype(np.int32)
@@ -350,7 +290,7 @@ def _draw_dust(buf: np.ndarray, st: FrameState, beat: float) -> None:
     tw = (0.45 + 0.55 * np.sin(d["tw"] + st.t * 6.0) ** 2) * strength * (0.8 + 0.4 * beat)
     ok = (x >= 1) & (x < g["w"] - 2) & (y >= 1) & (y < g["h"] - 2)
     x, y, tw, size = x[ok], y[ok], tw[ok].astype(np.float32), d["size"][ok]
-    val = np.stack([tw, tw, tw], axis=1) * np.float32(1.15)
+    val = tw[:, None] * (look.rim_colour(g["theme"], st.open) * 0.75 + np.float32(0.25))
     np.maximum.at(buf, (y, x), val)
     big = size > 1
     for dy, dx in ((0, 1), (1, 0), (1, 1)):
@@ -397,7 +337,10 @@ def _draw_sprites(st: FrameState) -> np.ndarray:
         _draw_trail(d, trail, hue2, radius, z)
         if BALL_STYLE != "white":
             _draw_ball(d, x * z, y * z, radius, hue2, bdir, 1.18, 0.88, st.open, st.t + 1.0)
-    _draw_trail(d, st.trail, st.hue, radius, z)
+    if BALL_STYLE == "white" and st.open > 0.5 and st.outro < 0:
+        _draw_escape_tail(d, st, radius, z)
+    else:
+        _draw_trail(d, st.trail, st.hue, radius, z)
     # squash on impact (flattened along the wall normal), stretch along velocity in flight
     if st.squash > 0.05:
         axis, a_s, b_s = st.squash_ang, 1 - 0.38 * st.squash, 1 + 0.3 * st.squash
@@ -417,7 +360,7 @@ def _draw_sprites(st: FrameState) -> np.ndarray:
 def _draw_trail(d: ImageDraw.ImageDraw, trail: tuple, hue: float, radius: float, z: float) -> None:
     cx, cy = _G["cx"], _G["cy"]
     if BALL_STYLE == "white":
-        _draw_comet(d, trail[:18], radius, z)
+        _draw_comet(d, trail[:7], radius, z, 0.5)     # short and faint while it bounces
         return
     pts = trail[:16] if BALL_STYLE == "white" else trail[:10]
     n = len(pts)
@@ -429,7 +372,7 @@ def _draw_trail(d: ImageDraw.ImageDraw, trail: tuple, hue: float, radius: float,
                width=max(2, int(radius * thick * f)))
 
 
-def _draw_comet(d: ImageDraw.ImageDraw, pts: tuple, radius: float, z: float) -> None:
+def _draw_comet(d: ImageDraw.ImageDraw, pts: tuple, radius: float, z: float, strength: float = 1.0) -> None:
     """Smooth comet tail: overlapping discs along the path, shrinking and fading."""
     cx, cy = _G["cx"], _G["cy"]
     n = len(pts)
@@ -439,9 +382,24 @@ def _draw_comet(d: ImageDraw.ImageDraw, pts: tuple, radius: float, z: float) -> 
             q = k / 4
             f = 1 - (i - q) / n                              # 1 at the ball, 0 at the tail end
             x, y = (x0 + (x1 - x0) * q) * z, (y0 + (y1 - y0) * q) * z
-            rr = radius * (0.25 + 0.65 * f)
-            v = int(255 * (0.08 + 0.7 * f ** 1.6))
+            rr = radius * (0.04 + 0.82 * f)
+            v = int(255 * strength * min(1.0, 1.15 * f ** 1.2))
             d.ellipse((cx + x - rr, cy + y - rr, cx + x + rr, cy + y + rr), fill=(v, v, v))
+
+
+def _draw_escape_tail(d: ImageDraw.ImageDraw, st: FrameState, radius: float, z: float) -> None:
+    """The ball rides on the border while the rings rush inward past it: its tail points
+    back to the core, with a few loose flecks torn off the end."""
+    bx, by = st.ball
+    dist = max(1.0, math.hypot(bx, by))
+    ux, uy = bx / dist, by / dist
+    length = 125.0 * st.open * (1 + 0.15 * math.sin(st.t * 23))
+    _draw_comet(d, tuple((bx - ux * length * i / 17, by - uy * length * i / 17) for i in range(18)), radius, z)
+    rng = np.random.default_rng(int(st.t * 15))                 # new flecks 15 times a second
+    for q, side, ln in zip(rng.uniform(0.75, 1.5, 9), rng.normal(0, 7.0, 9), rng.uniform(5, 15, 9)):
+        x, y = _G["cx"] + (bx - ux * length * q - uy * side) * z, _G["cy"] + (by - uy * length * q + ux * side) * z
+        v = int(190 * (1.6 - q))
+        d.line((x, y, x - ux * ln, y - uy * ln), fill=(v, v, v), width=4)
 
 
 def _paint_orb(buf: np.ndarray, bx: float, by: float, radius: float,
@@ -493,7 +451,7 @@ def _post(buf: np.ndarray, beat: float, idx: int = 0) -> np.ndarray:
     h, w = g["h"], g["w"]
     s = BLOOM_SCALE
     small = buf[: h // s * s, : w // s * s].reshape(h // s, s, w // s, s, 3).mean(axis=(1, 3))
-    bright = np.clip(small - 0.55, 0, None)
+    bright = np.clip(small - BLOOM_FROM, 0, None)
     rad = fx["bloom_radius"]
     blur = gaussian_filter(bright, (rad, rad, 0)) + 0.5 * gaussian_filter(bright, (rad * 3, rad * 3, 0))
     up = np.repeat(np.repeat(blur, s, axis=0), s, axis=1)
@@ -511,6 +469,7 @@ def _draw_outro(j: int, st: FrameState) -> np.ndarray:
     img = Image.new("RGB", (g["w"], g["h"]))
     d = ImageDraw.Draw(img)
     spec = g["audio"]["spectrum"][j]
+    trap, neon = look.rim_colour(g["theme"], 0.0), look.rim_colour(g["theme"], 1.0)
     fade = 1.0 if st.outro < 0.55 else max(0.0, 1 - (st.outro - 0.55) / 0.45)
     grow = min(1.0, st.outro / 0.12)
     cx, cy, rad = g["cx"], g["cy"], sc.inner_r * 0.8
@@ -520,7 +479,7 @@ def _draw_outro(j: int, st: FrameState) -> np.ndarray:
         a = i / nb * 2 * math.pi - math.pi / 2
         ln = 10 + float(v) * 170 * grow
         x0, y0 = cx + math.cos(a) * rad, cy + math.sin(a) * rad
-        d.line((x0, y0, x0 + math.cos(a) * ln, y0 + math.sin(a) * ln), fill=_hue_rgb(i / nb, fade), width=7)
+        d.line((x0, y0, x0 + math.cos(a) * ln, y0 + math.sin(a) * ln), fill=tuple(int(255 * min(1.0, float(q)) * fade) for q in (trap * (1 - v) + neon * v)), width=7)
     wob = [(cx + math.cos(a) * (rad - 14 + 10 * math.sin(a * 6 + j * 0.1) * grow),
             cy + math.sin(a) * (rad - 14 + 10 * math.sin(a * 6 + j * 0.1) * grow))
            for a in np.linspace(0, 2 * math.pi, 160)]
@@ -528,8 +487,10 @@ def _draw_outro(j: int, st: FrameState) -> np.ndarray:
     d.line(wob + [wob[0]], fill=(w, w, w), width=4)
     _draw_burst(d, st.outro, sc.seed)
     out = np.asarray(img, np.float32) / 255
+    sky = look.starfield(g, st.t)[..., None]
+    out = np.maximum(out, sky * (g["r"] > rad)[..., None])
     flash = max(0.0, 1 - st.outro / BURST_FLASH)               # white hit the moment it reaches 0
-    return out + np.float32(0.85 * flash * flash) if flash > 0 else out
+    return out + neon * np.float32(0.35 * flash * flash) if flash > 0 else out
 
 
 BURST_SPARKS = 360
@@ -548,10 +509,10 @@ def _draw_burst(d: ImageDraw.ImageDraw, outro: float, seed: int) -> None:
     fade = (1 - life) ** 1.5
     # shockwave
     rad = r0 + 1100 * (1 - (1 - min(1.0, outro / 0.35)) ** 3)
-    width = max(2, int(26 * (1 - min(1.0, outro / 0.35))))
+    width = max(2, int(12 * (1 - min(1.0, outro / 0.35))))
     v = int(255 * max(0.0, 1 - outro / 0.35))
     if v > 4:
-        d.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(v, v, v), width=width)
+        d.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=tuple(int(v * q) for q in look.rim_colour(g["theme"], 1.0)), width=width)
     # sparks (same random set every frame → smooth motion)
     rng = np.random.default_rng(seed + 99)
     ang = rng.uniform(0, 2 * math.pi, BURST_SPARKS)
@@ -559,7 +520,7 @@ def _draw_burst(d: ImageDraw.ImageDraw, outro: float, seed: int) -> None:
     size = rng.choice([2, 2, 3, 4, 5], BURST_SPARKS)
     col = rng.integers(0, 3, BURST_SPARKS)
     travel = (1 - math.exp(-outro * 3 / 0.35)) * 1.2               # eases out: fast, then drifting
-    cols = [tuple(int(255 * min(1.0, float(c) * fade + 0.25 * fade)) for c in cc) for cc in g["cols2"]]
+    cols = [tuple(int(255 * min(1.0, float(c) * fade + 0.25 * fade)) for c in cc) for cc in (look.rim_colour(g["theme"], 0.0), look.rim_colour(g["theme"], 1.0), np.ones(3))]
     for a, sp, sz, ci in zip(ang, spd, size, col):
         r = r0 + sp * travel
         x, y = cx + math.cos(a) * r, cy + math.sin(a) * r

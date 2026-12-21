@@ -190,6 +190,7 @@ GRAVITY = 1500.0          # px/s², screen-down (classic mode)
 SUBSTEPS = 8
 MAX_SPIN = 6.5            # rad/s, ring field rotation limit
 SPIN_ACCEL = 22.0         # rad/s², how fast the rotation can change
+ESCAPE_OUT_PX = 24.0      # the escaping ball rides right on the border circle
 SAFE_MARGIN = 0.6        # rad kept between the open gap and the next wall hit
 # beat lock: the ball's clock may run 20 % slower / 25 % faster so the wall hit that
 # opens the gap lands exactly on the beat (same path, invisible at this range)
@@ -446,7 +447,7 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
             off = _signed(g - esc_ang)
             if abs(off) > scene.hw * 0.45:
                 esc_ang += off * min(1.0, dt * 5.0)
-            out_r = min(62.0, esc_elapsed * 420.0) + 6.0 * math.sin(t * 5.0) * min(1.0, esc_elapsed * 4)
+            out_r = min(ESCAPE_OUT_PX, esc_elapsed * 420.0) + 4.0 * math.sin(t * 5.0) * min(1.0, esc_elapsed * 4)
             # the closed ring at the end of the tunnel sweeps in and pushes the ball back
             blocker_r = scene.inner_r + (esc_target - removed_f) * scene.spacing - radius - 1.0
             wob = max(ball.wall, min(ball.wall + max(0.0, out_r), blocker_r))
