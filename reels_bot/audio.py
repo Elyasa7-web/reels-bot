@@ -16,8 +16,8 @@ def list_tracks(music_dir: Path) -> list[Path]:
     return sorted(p for p in music_dir.rglob("*") if p.suffix.lower() in AUDIO_EXTS)
 
 
-def pick_track(music_dir: Path, history_file: Path, avoid_last: int) -> Path:
-    tracks = list_tracks(music_dir)
+def pick_track(music_dir: Path, history_file: Path, avoid_last: int, skip: frozenset = frozenset()) -> Path:
+    tracks = [t for t in list_tracks(music_dir) if t.name not in skip]
     if not tracks:
         raise SystemExit(
             "Müzik listesi boş! Panel → 🎵 Müzik → Şarkı yükle ile yeni şarkı ekle.")

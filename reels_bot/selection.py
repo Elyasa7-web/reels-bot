@@ -85,7 +85,7 @@ def cue_for(track: Path, cues: dict[str, float]) -> float | None:
     return cues.get(track.name.lower(), cues.get(track.stem.lower()))
 
 
-def next_from_queue(queue: Path, music_dir: Path) -> Pick | None:
+def next_from_queue(queue: Path, music_dir: Path, skip: frozenset = frozenset()) -> Pick | None:
     if not queue.exists():
         return None
     for line in queue.read_text("utf-8").splitlines():
@@ -97,6 +97,8 @@ def next_from_queue(queue: Path, music_dir: Path) -> Pick | None:
             track = find_track(music_dir, parts[0])
         except SystemExit as e:     # song not uploaded yet: keep the line, try the next one
             print(f"Kuyruk atlandı: {e}", flush=True)
+            continue
+        if track.name in skip:      # damaged file: its line stays for when it is uploaded again
             continue
         start = parse_time(parts[1]) if len(parts) > 1 and parts[1] else None
         theme = parts[2] if len(parts) > 2 and parts[2] else None
@@ -113,14 +115,15 @@ def consume_queue_line(queue: Path, line: str) -> None:
     queue.write_text("\n".join(lines) + "\n", "utf-8")
 
 
-def choose(cfg: dict, root: Path, song: str | None, start: str | None) -> Pick:
+def choose(cfg: dict, root: Path, song: str | None, start: str | None,
+           skip: frozenset = frozenset()) -> Pick:
     music_dir = root / cfg["music_dir"]
     cues = load_cues(music_dir / "cues.json")
     if song:
         track = find_track(music_dir, song)
         return Pick(track, parse_time(start) if start else cue_for(track, cues), start_fixed=bool(start))
-    queued = next_from_queue(root / "queue.txt", music_dir)
+    queued = next_from_queue(root / "queue.txt", music_dir, skip)
     if queued:                    # no start in the queue line: use the song's viral cue
         return queued if queued.start is not None else replace(queued, start=cue_for(queued.track, cues))
-    track = audio.pick_track(music_dir, root / cfg["history_file"], cfg["avoid_repeat_last"])
+    track = audio.pick_track(music_dir, root / cfg["history_file"], cfg["avoid_repeat_last"], skip)
     return Pick(track, parse_time(start) if start else cue_for(track, cues))

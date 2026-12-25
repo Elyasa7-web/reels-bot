@@ -54,16 +54,11 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     history = ROOT / cfg["history_file"]
 
-    pick = selection.choose(cfg, ROOT, opts.song, opts.start)
+    pick, speed, samples = _pick_playable(cfg, opts)
     track = pick.track
-    if track.stat().st_size == 0 and os.environ.get("WORKER_URL"):
-        import cloud_sync
-        cloud_sync.fetch_music(track)             # only the chosen song is downloaded
-    speed = opts.speed if opts.speed is not None else pick.speed or _choose_speed(cfg, opts)
     seconds = opts.seconds or pick.seconds or random.uniform(cfg["duration_min"], cfg["duration_max"])
     fps, outro = cfg["fps"], cfg["outro_seconds"]
 
-    samples = audio.decode(track, speed)
     song_len = len(samples) / audio.SR
     wanted_start, heatmap = pick.start, []
     if cfg.get("youtube_heatmap", True):
@@ -194,6 +189,32 @@ def _scene_cuts(beats_s: np.ndarray, seconds: float) -> list[float]:
             cuts.append(float(t))
             last = float(t)
     return cuts
+
+
+MIN_SONG_S = 10.0             # anything shorter is a damaged upload, not a song
+
+
+def _pick_playable(cfg: dict, opts: argparse.Namespace) -> tuple:
+    """(pick, speed, samples) of the next song that can really be played. A damaged file is
+    skipped for this run only: neither the song nor its queue line is removed."""
+    damaged: frozenset = frozenset()
+    while True:
+        pick = selection.choose(cfg, ROOT, opts.song, opts.start, damaged)
+        track = pick.track
+        if track.stat().st_size == 0 and os.environ.get("WORKER_URL"):
+            import cloud_sync
+            cloud_sync.fetch_music(track)         # only the chosen song is downloaded
+        speed = opts.speed if opts.speed is not None else pick.speed or _choose_speed(cfg, opts)
+        try:
+            samples = audio.decode(track, speed)
+        except subprocess.CalledProcessError:
+            samples = np.zeros(0, np.float32)
+        if len(samples) >= MIN_SONG_S * audio.SR:
+            return pick, speed, samples
+        if opts.song:                             # this exact song was asked for
+            raise SystemExit(f"Şarkı dosyası bozuk: {track.name}. Panelden yeniden yükle.")
+        log.warning("damaged song skipped (upload it again in the panel): %s", track.name)
+        damaged |= {track.name}
 
 
 def _clock(seconds: float) -> str:

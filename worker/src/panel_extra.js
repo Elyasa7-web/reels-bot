@@ -196,7 +196,9 @@ function renderPreview(meta) {
   };
 }
 $("#pvMake").onclick = async () => {
-  const it = QUEUE.find((q) => q.song);
+  const bad = QUEUE.find((q) => DAMAGED.has(q.song.toLowerCase()));
+  if (bad) toast("⚠️ " + bad.song + " bozuk, atlandı. Tekrar yükle.");
+  const it = QUEUE.find((q) => q.song && !DAMAGED.has(q.song.toLowerCase()));      // same song the bot will take
   if (it && !SONGS.some((s) => s.toLowerCase() === it.song.toLowerCase())) return toast("Sıradaki şarkı yüklü değil");
   $("#pvMake").disabled = true;
   try {

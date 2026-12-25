@@ -311,11 +311,12 @@ async function loadMusic() {
   $("#songWarn").textContent = "⚠️ Şarkılar yaklaşık " + days + " gün yetecek (günde " + perDay + " video). Yeni şarkı ekle!";
   SONGS = music.map((m) => m.name);
   const queued = (await readQueue()).map((it) => it.song.toLowerCase());
+  DAMAGED = new Set(music.filter(isDamaged).map((m) => m.name.toLowerCase()));
   $("#musicList").innerHTML = music.length ? music.map((m) => {
     const name = m.name, pos = queued.indexOf(name.toLowerCase());
     const star = pos >= 0 ? '<button disabled>⭐ Sırada #' + (pos + 1) + '</button>'
       : '<button data-prio="' + esc(name) + '">⭐ Öncelik ver</button>';
-    return \`<div><span>🎵 \${esc(name)}<br><small class="meta">\${fmtSize(m.size)}</small></span>\${star}<button class="danger" data-name="\${esc(name)}">Sil</button></div>\`;
+    return \`<div><span>🎵 \${esc(name)}<br><small class="meta">\${isDamaged(m) ? "⚠️ Dosya bozuk: aynı şarkıyı tekrar yükle (sırası korunur)" : fmtSize(m.size)}</small></span>\${star}<button class="danger" data-name="\${esc(name)}">Sil</button></div>\`;
   }).join("") : '<div class="empty">Henüz şarkı yok — yukarıdan yükle.</div>';
   $("#musicList").querySelectorAll("[data-prio]").forEach((b) => b.onclick = async () => {
     try { const n = await prioritize([b.dataset.prio]); toast("⭐ Öncelik sırasına eklendi (#" + n + ")"); loadMusic(); }
@@ -385,6 +386,8 @@ $("#saveCues").onclick = async () => { try { await api("cues", { method: "PUT", 
 
 // ---- priority queue: one line per video, "song | start | theme | rings | key=value ..." ----
 let SONGS = [], QUEUE = [];
+const isDamaged = (m) => m.size > 0 && m.size < 50 * 1024;   // cut off while uploading
+let DAMAGED = new Set();
 const Q_OPTS = {
   theme: [["", "Rastgele"], ["aurora", "Aurora"], ["gold", "Altın"], ["mono", "Siyah-beyaz"], ["sunset", "Gün batımı"], ["neon", "Neon"], ["ice", "Buz"], ["ember", "Kor"]],
   rings: [["", "Rastgele"], ["1000", "1000"], ["1500", "1500"], ["2000", "2000"], ["2500", "2500"], ["3000", "3000"]],
@@ -467,6 +470,7 @@ function renderNext() {
 async function loadQueue() {
   const [{ music }, text, sch] = await Promise.all([api("music"), api("queue"), api("schedule").catch(() => ({ times: [] }))]);
   SONGS = music.map((m) => m.name);
+  DAMAGED = new Set(music.filter(isDamaged).map((m) => m.name.toLowerCase()));
   QUEUE = parseQueue(text);
   $("#queueText").value = text;
   $("#nextTime").textContent = "⏰ " + nextSlot(sch.times || []);

@@ -72,12 +72,15 @@ async function listMusic(env, prefix = "music:") {
   return out;
 }
 
+const MIN_SONG_BYTES = 50 * 1024;   // smaller = the file was cut off while uploading
+
 async function putMusic(env, name, request, prefix = "music:") {
   const len = Number(request.headers.get("content-length") || 0);
   if (len > KV_MAX) return json({ error: "Dosya 25 MB'tan büyük olamaz" }, 413);
   const buf = await request.arrayBuffer();
   if (buf.byteLength > KV_MAX) return json({ error: "Dosya 25 MB'tan büyük olamaz" }, 413);
   if (!buf.byteLength) return json({ error: "Boş dosya" }, 400);
+  if (prefix === "music:" && buf.byteLength < MIN_SONG_BYTES) return json({ error: "Dosya bozuk (yarım yüklendi), tekrar yükle" }, 400);
   await env.KV.put(`${prefix}${name}`, buf, { metadata: { size: buf.byteLength, uploaded: new Date().toISOString() } });
   return json({ ok: true });
 }

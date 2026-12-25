@@ -128,3 +128,9 @@ test("a finished preview stays pending until its own clip is visible", () => {
   assert.equal(previewPending(null, { ...run, conclusion: "failure" }, now), false);
   assert.equal(previewPending(null, { ...run, status: "queued" }, now), true);
 });
+
+test("panel script is valid and knows damaged songs", () => {
+  const code = [...PANEL_HTML.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join("\n");
+  assert.doesNotThrow(() => new Function(code));
+  assert.ok(code.includes("DAMAGED.has("));
+});
