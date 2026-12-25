@@ -87,8 +87,10 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     beat_frames = np.round(np.asarray(feats.get("beats", []), float) * fps).astype(int)
     log.info("beats: %d (%.0f BPM)", len(beat_frames),
              60 * fps / float(np.median(np.diff(beat_frames))) if len(beat_frames) > 2 else 0)
+    replay_open = yt_heat.open_curve(heatmap, start * speed, seconds, speed)
     windows = plan_windows(feats["env"], fps, play_s, rnd,
-                           (cfg["break_rate_min"], cfg["break_rate_max"]), beat_frames)
+                           (cfg["break_rate_min"], cfg["break_rate_max"]), beat_frames,
+                           replay=None if replay_open is None else replay_open[:int(play_s / yt_heat.BLOCK_S)])
     # an exact count from the user, else a round start number (1000, 1500, 2000 …) — reads
     # better on the cover and in the counter than 1554
     wanted = opts.rings or pick.rings or _round_rings(sum(w.rings for w in windows))
@@ -106,7 +108,7 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
         rings=sum(w.rings for w in windows),
         inner_r=cfg["inner_radius_px"], spacing=cfg["ring_spacing_px"] * random.uniform(0.95, 1.15),
         ball_r=ball_r, ball_speed=cfg["ball_speed_px_s"],
-        hw=random.uniform(0.27, 0.38), seed=rnd.randrange(1 << 30),
+        hw=random.uniform(0.20, 0.27), seed=rnd.randrange(1 << 30),
         offsets=tuple(offsets.tolist()), gravity=mode_gravity,
         sides=sides, shape_phase=(math.pi / 2 - math.pi / sides) if sides else 0.0,   # flat floor
         balls=n_balls, grow_px=grow_px,
@@ -120,7 +122,6 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     base = out_dir / f"{stamp}_{theme}"
     mix_wav = base.with_suffix(".wav")
-    replay_open = yt_heat.open_curve(heatmap, start * speed, seconds, speed)
     _build_soundtrack(cfg, track, start, seconds, speed, states, int(play_s * fps), mix_wav, replay_open)
     video = base.with_suffix(".mp4")
     fx = {"bloom_strength": cfg["bloom_strength"] * random.uniform(0.75, 1.25),
@@ -136,14 +137,15 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     fx["first_state"] = states[0]
     fx["loop_from"] = 0.72                                                   # outro fraction
     auto_dir = ROOT / "broll_auto"
-    if opts.footage:                          # B-roll only when "Görüntü ekle" is ticked
+    if opts.footage:                          # a picture inside the rings only when "Görüntü ekle" is ticked
         clips = footage.list_clips(ROOT / "broll")
         if cfg.get("auto_broll", True):
             energy = float(np.clip(np.mean(feats["env"]), 0, 1))
             clips += broll_auto.fetch(track.stem, energy, auto_dir, random.Random(scene.seed),
                                       cfg.get("auto_broll_clips", 8))
-        fx["footage"] = footage.build(clips, seconds, cfg["width"], cfg["height"],
-                                      random.randrange(1 << 30), foot_file)["path"]
+        look_colours = tuple(render.THEMES[theme][c] for c in ("fill", "trap", "neon"))
+        fx["footage"] = footage.build(clips, seconds, cfg["width"], cfg["height"], random.randrange(1 << 30),
+                                      foot_file, look_colours, _scene_cuts(beat_frames / fps, seconds))["path"]
     # cover / thumbnail: the finale breakout moment (also sent to Instagram + TikTok)
     fin = windows[-1]
     thumb_idx = _cover_frame(states, fin, fps)
@@ -179,6 +181,19 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
                               "episode": episode, "seconds": round(seconds, 1),
                               "story": story["id"]})
     return video
+
+
+SCENE_MIN_S = 1.1              # a painted scene stays at least this long
+
+
+def _scene_cuts(beats_s: np.ndarray, seconds: float) -> list[float]:
+    """Times where the picture inside the rings changes: on a beat, about once a second."""
+    cuts, last = [], 0.0
+    for t in beats_s if len(beats_s) > 4 else np.arange(0, seconds, 1.5):
+        if t - last >= SCENE_MIN_S:
+            cuts.append(float(t))
+            last = float(t)
+    return cuts
 
 
 def _clock(seconds: float) -> str:

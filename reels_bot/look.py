@@ -14,8 +14,8 @@ import math
 
 import numpy as np
 
-TEAR_RANGE = (0.03, 0.95)     # rad added to one side of the gap
-BLOCK_SHORT, BLOCK_LONG = (6, 20), (25, 80)      # rings per torn "flake"
+TEAR_RANGE = (0.02, 0.34)     # rad added to one side of the gap
+BLOCK_SHORT, BLOCK_LONG = (4, 12), (14, 40)      # rings per torn "flake"
 JUMP_CHANCE = 0.45            # a flake ends in a clean step instead of flowing on
 STRAND_CHANCE = 0.10          # 1-3 rings that stick out into the hole
 STARS = 3000
@@ -24,7 +24,7 @@ STARS = 3000
 def ragged_edges(n: int, rng: np.random.Generator) -> np.ndarray:
     """(n,) radians >= 0: slow ramps, sudden steps, loose strands and fine jitter."""
     out = np.zeros(n, np.float32)
-    i, level = 0, rng.uniform(0.15, 0.6)
+    i, level = 0, rng.uniform(0.05, 0.25)
     while i < n:
         lo, hi = BLOCK_SHORT if rng.random() < 0.5 else BLOCK_LONG
         size = min(int(rng.integers(lo, hi)), n - i)
@@ -34,7 +34,7 @@ def ragged_edges(n: int, rng: np.random.Generator) -> np.ndarray:
         level = rng.uniform(*TEAR_RANGE) if rng.random() < JUMP_CHANCE else target
     out += np.abs(rng.normal(0, 0.045, n)).astype(np.float32)
     for s in np.flatnonzero(rng.random(n) < STRAND_CHANCE):
-        out[s: s + int(rng.integers(1, 4))] -= np.float32(rng.uniform(0.08, 0.32))
+        out[s: s + int(rng.integers(1, 4))] -= np.float32(rng.uniform(0.05, 0.18))
     return np.maximum(out, 0)
 
 
@@ -80,7 +80,7 @@ def add_rim(out: np.ndarray, g: dict, dr: np.ndarray, st_open: float, beat: floa
     out += rim * ((glow * np.float32(pulse) + haze + line)[..., None])
 
 
-def draw_rings(g: dict, st, env: float, beat: float, lum: np.ndarray | None = None,
+def draw_rings(g: dict, st, env: float, beat: float, picture: np.ndarray | None = None,
                footage_mix: float = 0.0) -> np.ndarray:
     """Ring k sits at radius inner_r + (k - s_disp) * spacing; k < removed is gone."""
     sc, th, theta = g["scene"], g["theme"], g["theta"]
@@ -100,9 +100,9 @@ def draw_rings(g: dict, st, env: float, beat: float, lum: np.ndarray | None = No
     edge = np.clip(beyond * r / np.float32(1.2), 0, 1)             # anti-aliased end
     vis = edge * ((k >= st.removed) & (k < sc.rings) & (dr > 0))
 
-    # filled ring: bright line on a darker floor of the same colour
+    # trapped: thin light lines with black between them; escaping: filled rings
     line = np.exp(-(((u - kf) * sp) / (sp * np.float32(0.3))) ** 2)
-    floor = np.float32(0.26 + 0.18 * st.open)
+    floor = np.float32(0.05 + 0.45 * st.open)
     body = floor + (1 - floor) * line
     light = np.exp(-np.maximum(dr, 0) / np.float32(330.0)) * np.float32(0.82)
     fill = np.array(th["fill"], np.float32) / 255
@@ -110,14 +110,14 @@ def draw_rings(g: dict, st, env: float, beat: float, lum: np.ndarray | None = No
     col = fill * (1 - light[..., None]) + pale * light[..., None]
 
     # trapped = dim, escaping = bright; the song moves it gently, every beat sends a soft wave
-    level = (0.5 + 0.5 * st.open) * (0.86 + 0.2 * env + 0.1 * beat)
+    level = (0.85 + 0.15 * st.open) * (0.86 + 0.2 * env + 0.1 * beat)
     if beat > 0.04:
         age = math.log(beat) / math.log(0.82) / g["fx"].get("fps", 60)       # seconds since the beat
         wave = np.exp(-((dr - np.float32(40 + age * 1600.0)) / np.float32(110.0 + age * 160)) ** 2)
         body = body * (1 + wave * np.float32(0.3 * beat))
     shade = body * vis * np.float32(level)
-    if lum is not None and footage_mix > 0.01:                     # optional footage inside the rings
-        shade = shade * ((1 - footage_mix) + footage_mix * (0.05 + 1.6 * lum))
+    if picture is not None and footage_mix > 0.01:                 # the colour scene lives in the rings
+        col = col * np.float32(1 - footage_mix) + (picture * np.float32(1.25)) * np.float32(footage_mix)
     out = col * shade[..., None]
 
     out += (starfield(g, st.t) * (1 - vis))[..., None]             # sky behind the torn part

@@ -6,8 +6,8 @@
   "duration_max": 55,
   "outro_seconds": 3.0,
   "ring_spacing_px": 5.6,
-  "inner_radius_px": 225,
-  "ball_radius_px": 17,
+  "inner_radius_px": 245,
+  "ball_radius_px": 14,
   "ball_speed_px_s": 1150,
   "speedup_probability": 0.15,
   "speedup_factor": 1.18,
@@ -25,13 +25,7 @@
     "growing"
   ],
   "ring_shapes": [
-    "circle",
-    "circle",
-    "hexagon",
-    "hexagon",
-    "square",
-    "pentagon",
-    "octagon"
+    "circle"
   ],
   "hooks": [
     "wait until the end 👀",
@@ -45,7 +39,7 @@
   "hashtags": "#satisfying #oddlysatisfying #ballsimulation #ringescape #fyp #viral #reels",
   "reactive_audio": true,
   "muffle_cutoff_hz": 650,
-  "muffle_gain_db": -4.0,
+  "muffle_gain_db": -6.0,
   "verse_gain_db": 0.0,
   "open_gain_db": 0.0,
   "open_air_boost": 0.0,

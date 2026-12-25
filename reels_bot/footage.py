@@ -1,9 +1,9 @@
-"""Footage layer: a grayscale moving picture that shows *through* the rings while the
+"""Footage layer: a moving colour picture that shows *through* the rings while the
 ball is escaping (like the reference reels). Uses the user's B-roll clips from
-broll/ (cut into 3-5 s pieces, random order); with no clips it synthesises a
-smooth, flowing texture so the effect always works.
+broll/ or free stock clips, in random order; with no clips the bot paints its own scenes
+(scenery.py). The picture changes on the beat (`cuts`).
 
-The frames are written once to a raw uint8 file (half resolution, 30 fps) that the
+The frames are written once to a raw uint8 file (1/3 resolution, 20 fps, RGB) that the
 render workers memory-map, so nothing big is copied between processes.
 """
 import logging
@@ -12,12 +12,15 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
-from scipy.ndimage import gaussian_filter, zoom
+from scipy.ndimage import gaussian_filter
+
+import scenery
 
 log = logging.getLogger("reels_bot")
 VIDEO_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".m4v"}
-FOOT_FPS = 30
-SCALE = 2          # footage is stored at 1/2 resolution and upsampled at render time
+FOOT_FPS = 20
+SCALE = 3          # stored at 1/3 resolution and upsampled at render time
+FADE_FRAMES = 3    # cross-fade between two scenes
 
 
 def list_clips(folder: Path) -> list[Path]:
@@ -26,17 +29,19 @@ def list_clips(folder: Path) -> list[Path]:
     return sorted(p for p in folder.iterdir() if p.suffix.lower() in VIDEO_EXTS)
 
 
-def build(clips: list[Path], seconds: float, w: int, h: int, seed: int, out: Path) -> dict:
+def build(clips: list[Path], seconds: float, w: int, h: int, seed: int, out: Path,
+          colours: tuple, cut_times: list[float]) -> dict:
     fw, fh = w // SCALE, h // SCALE
     n = int(seconds * FOOT_FPS) + 2
-    mm = np.lib.format.open_memmap(out, mode="w+", dtype=np.uint8, shape=(n, fh, fw))
+    mm = np.lib.format.open_memmap(out, mode="w+", dtype=np.uint8, shape=(n, fh, fw, 3))
+    cuts = sorted({round(t * FOOT_FPS) for t in cut_times})
     rnd = random.Random(seed)
     if clips:
-        _from_clips(mm, clips, fw, fh, rnd)
+        _from_clips(mm, clips, fw, fh, rnd, colours, cuts)
     else:
-        _procedural(mm, rnd)
+        _painted(mm, rnd, colours, cuts)
     mm.flush()
-    log.info("footage: %s, %d frames (%s)", out.name, n, f"{len(clips)} clips" if clips else "procedural")
+    log.info("footage: %s, %d frames (%s)", out.name, n, f"{len(clips)} clips" if clips else "painted scenes")
     return {"path": str(out), "step": None}
 
 
@@ -49,7 +54,8 @@ def _probe_duration(path: Path) -> float:
         return 0.0
 
 
-def _from_clips(mm: np.ndarray, clips: list[Path], fw: int, fh: int, rnd: random.Random) -> None:
+def _from_clips(mm: np.ndarray, clips: list[Path], fw: int, fh: int, rnd: random.Random,
+                colours: tuple, cuts: list[int]) -> None:
     n = mm.shape[0]
     durations = {c: _probe_duration(c) for c in clips}
     usable = [c for c, d in durations.items() if d > 1.0] or clips
@@ -57,53 +63,55 @@ def _from_clips(mm: np.ndarray, clips: list[Path], fw: int, fh: int, rnd: random
     rnd.shuffle(order)
     i, k = 0, 0
     while i < n:
-        if k > len(order) * 40:            # clips unreadable → fill the rest procedurally
-            _procedural(mm[i:], rnd)
+        if k > n:                          # clips unreadable → paint the rest
+            _painted(mm[i:], rnd, colours, [c - i for c in cuts if c > i])
             return
         clip = order[k % len(order)]
         k += 1
-        seg = int(rnd.uniform(3.0, 5.0) * FOOT_FPS)
+        seg = next((c for c in cuts if c > i), n) - i       # up to the next cut
         dur = durations.get(clip, 0.0)
         start = rnd.uniform(0, max(0.0, dur - seg / FOOT_FPS - 0.2))
         frames = _decode(clip, start, seg, fw, fh)
         if frames is None or not len(frames):
             continue
         take = min(len(frames), n - i)
-        mm[i:i + take] = frames[:take]
+        for f in range(take):
+            mm[i + f] = (_soft_bottom(frames[f].astype(np.float32) / 255) * 255).astype(np.uint8)
         i += take
 
 
 def _decode(clip: Path, start: float, count: int, fw: int, fh: int) -> np.ndarray | None:
     vf = (f"scale={fw}:{fh}:force_original_aspect_ratio=increase,crop={fw}:{fh},"
-          f"fps={FOOT_FPS},format=gray,eq=contrast=1.15")
+          f"fps={FOOT_FPS},eq=contrast=1.1:saturation=1.15,format=rgb24")
     cmd = ["ffmpeg", "-v", "error", "-ss", f"{start:.2f}", "-i", str(clip), "-frames:v", str(count),
-           "-vf", vf, "-f", "rawvideo", "-pix_fmt", "gray", "-"]
+           "-vf", vf, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     raw = subprocess.run(cmd, capture_output=True).stdout
     if not raw:
         return None
-    return np.frombuffer(raw, np.uint8)[: len(raw) // (fw * fh) * fw * fh].reshape(-1, fh, fw)
+    return np.frombuffer(raw, np.uint8)[: len(raw) // (fw * fh * 3) * fw * fh * 3].reshape(-1, fh, fw, 3)
 
 
-def _procedural(mm: np.ndarray, rnd: random.Random) -> None:
-    """Flowing smoke-like texture: smoothed 3-D noise, slowly drifting and morphing."""
-    n, fh, fw = mm.shape
-    rng = np.random.default_rng(rnd.randrange(1 << 30))
-    gh, gw = 48, 27                                   # coarse grid, upsampled later
-    period = 90
-    vol = gaussian_filter(rng.random((period, gh, gw)).astype(np.float32), (6, 3.0, 3.0), mode="wrap")
-    vol2 = gaussian_filter(rng.random((period, gh, gw)).astype(np.float32), (4, 1.0, 1.0), mode="wrap")
-    for arr in (vol, vol2):
-        arr -= arr.min()
-        arr /= max(float(arr.max()), 1e-6)
-    zy, zx = fh / gh, fw / gw
-    for i in range(n):
-        t = i * 0.35
-        a, b = int(t) % period, (int(t) + 1) % period
-        f = t - int(t)
-        frame = (1 - f) * vol[a] + f * vol[b]
-        detail = vol2[(i // 2) % period]
-        frame = np.roll(frame, (int(i * 0.15) % gh, int(i * 0.07) % gw), axis=(0, 1))
-        frame = 0.75 * frame + 0.25 * detail
-        big = zoom(frame, (zy, zx), order=1)[:fh, :fw]
-        big = np.clip((big - 0.38) / 0.3, 0, 1) ** 1.15
-        mm[i] = (big * 255).astype(np.uint8)
+def _painted(mm: np.ndarray, rnd: random.Random, colours: tuple, cuts: list[int]) -> None:
+    """The bot's own scenes, a new one at every cut, joined by a short cross-fade."""
+    n, fh, fw = mm.shape[:3]
+    edges = [0] + [c for c in cuts if 0 < c < n] + [n]
+    last_kind, before = None, None
+    for a, b in zip(edges, edges[1:]):
+        last_kind = rnd.choice([k for k in scenery.KINDS if k != last_kind])
+        painter = scenery.Painter(last_kind, fh, fw, colours, rnd.randrange(1 << 30))
+        for i in range(a, b):
+            frame = painter.paint((i - a) / FOOT_FPS)
+            if before is not None and i - a < FADE_FRAMES:
+                q = (i - a + 1) / (FADE_FRAMES + 1)
+                frame = before * (1 - q) + frame * q
+            mm[i] = (_soft_bottom(frame) * 255).astype(np.uint8)
+        before = frame
+
+
+def _soft_bottom(frame: np.ndarray) -> np.ndarray:
+    """Sharp at the top, out of focus in the lower half."""
+    h = frame.shape[0]
+    small = gaussian_filter(frame[::4, ::4], (2.2, 2.2, 0))
+    blur = np.repeat(np.repeat(small, 4, 0), 4, 1)[:h, : frame.shape[1]]
+    m = np.clip((np.arange(h) / h - 0.5) / 0.25, 0, 1).astype(np.float32)[:, None, None]
+    return frame * (1 - m) + blur * m
