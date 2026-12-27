@@ -12,6 +12,7 @@ import { PANEL_HTML } from "./panel.js";
 import { refreshInstagram, socialBotApi, socialPanelApi } from "./social.js";
 import { legalPages } from "./legal.js";
 import { requestsPanelApi } from "./requests.js";
+import { searchApi } from "./search.js";
 import { performanceApi } from "./performance.js";
 import { previewBotApi, previewPanelApi } from "./preview.js";
 
@@ -200,6 +201,7 @@ async function panelApi(request, env, url) {
   if (social) return social;
   const extra = (await requestsPanelApi(path, request, env, async () => (await listMusic(env)).map((m) => m.name)))
     || (await previewPanelApi(path, request, env, url, github))
+    || (await searchApi(path, request, env))
     || (path === "performance" && (await performanceApi(path, request, env, (await getSchedule(env)).times)));
   if (extra) return extra;
 

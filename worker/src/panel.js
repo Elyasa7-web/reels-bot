@@ -1,5 +1,6 @@
 // Mobile-first control panel served at "/".
 import { EXTRA_CSS, EXTRA_JS, EXTRA_SECTIONS, EXTRA_TABS, PREVIEW_CARD } from "./panel_extra.js";
+import { SEARCH_CARD, SEARCH_JS } from "./search.js";
 
 export const PANEL_HTML = /* html */ `<!doctype html>
 <html lang="tr"><head>
@@ -99,7 +100,7 @@ ${EXTRA_CSS}
     </div>
   </section>
 
-  <section id="queue" class="hide">
+  <section id="queue" class="hide">${SEARCH_CARD}
     <div class="card">
       <b>▶ Sıradaki üretim</b> <span id="nextTime" class="pill">…</span>
       <div id="nextInfo" class="meta"></div>
@@ -466,6 +467,7 @@ function renderNext() {
     ? "🎵 <b>" + esc(it.song) + "</b><br>Başlangıç: " + (esc(it.start) || "viral kısım") + " · Süre: " + (esc(it.seconds) || "45-55") + " sn<br>" +
       ["theme", "rings", "balls", "shape", "mode", "speed"].map((k) => Q_LABEL[k] + ": " + name(k)).join(" · ")
     : "🎲 Öncelik sırası boş: bot rastgele bir şarkı seçecek.";
+  renderSearch();
 }
 async function loadQueue() {
   const [{ music }, text, sch] = await Promise.all([api("music"), api("queue"), api("schedule").catch(() => ({ times: [] }))]);
@@ -475,6 +477,7 @@ async function loadQueue() {
   $("#queueText").value = text;
   $("#nextTime").textContent = "⏰ " + nextSlot(sch.times || []);
   renderQueue(); renderNext();
+  loadPublished().catch((e) => { $("#sOut").innerHTML = '<div class="meta warn">⚠️ Yayınlananlar okunamadı: ' + esc(e.message) + "</div>"; });
   loadPreview().catch((e) => { $("#pvState").textContent = "❌ " + e.message; });
 }
 $("#qAdd").onclick = () => { QUEUE.push({ song: "", start: "", theme: "", rings: "", balls: "", shape: "", mode: "", seconds: "", speed: "" }); renderQueue(); };
@@ -618,6 +621,7 @@ $("#ttPost").onclick = async () => {
 };
 
 ${EXTRA_JS}
+${SEARCH_JS}
 async function start() {
   $("#tabs").classList.remove("hide");
   openTab("videos");
