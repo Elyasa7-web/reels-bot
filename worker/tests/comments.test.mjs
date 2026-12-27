@@ -17,6 +17,17 @@ test("viewers' replies below our own question are shown", () => {
 test("a viewer who writes again after our answer is shown again", () => {
   const data = { items: [thread(c("t", "ann", "1"), [c("t.1", "ME", "2", "ok"), c("t.2", "ann", "3", "and Ruby?"), c("t.3", "bob", "3", "me too")])] };
   assert.deepEqual(pick(parseYouTube(data, "ME")), [["t", true], ["t.2", false], ["t.3", false]]);
+  assert.deepEqual(parseYouTube(data, "ME").map((x) => Boolean(x.talk)), [false, true, false]);   // bob is new
+});
+
+test("answers without a name, glued to the name or in the same second count", () => {
+  const answered = (text, at = "3") => parseYouTube({ items: [thread(c("q", "ME", "1"), [c("q.1", "ann", "2", "Ruby"), c("q.2", "ME", at, text)])] }, "ME")[0].answered;
+  assert.equal(answered("Ruby noted"), true);
+  assert.equal(answered("\u00a0@ann\u00a0 added"), true);
+  assert.equal(answered("@annhahaha"), true);
+  assert.equal(answered("@ann added", "2"), true);
+  assert.equal(answered("@bob added"), false);
+  assert.equal(answered("@ann added", "1"), false);
 });
 
 test("instagram replies are read too", () => {

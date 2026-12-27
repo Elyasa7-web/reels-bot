@@ -68,7 +68,7 @@ async function loadRequests() {
   renderRequests();
 }
 function showReqCount() {
-  const n = REQ.comments.filter((c) => c.likely).length;
+  const n = REQ.comments.filter((c) => c.likely && !c.talk).length;
   $("#reqCount").textContent = n ? "(" + n + ")" : "";
 }
 function renderRequests() {
@@ -90,11 +90,13 @@ function renderRequests() {
     '<label>Yoruma yazılacak cevap</label><input data-f="reply" maxlength="500" value="' + esc(REPLY_DEFAULT) + '"><div class="meta" data-f="final"></div>' +
     '<div class="row"><button class="primary" data-a="approve">✅ Onayla ve cevapla</button><button data-a="skip">Geç</button></div></div>';
   const split = [[true, "🎵 İstek gibi görünenler"], [false, "Diğer yorumlar"]].map(([likely, title]) => {
-    const cards = REQ.comments.map((c, i) => c.likely === likely ? card(c, i) : "").filter(Boolean);
+    const cards = REQ.comments.map((c, i) => !c.talk && c.likely === likely ? card(c, i) : "").filter(Boolean);
     return cards.length ? "<b>" + title + " (" + cards.length + ")</b>" + cards.join("") : "";
   }).join("");
+  const talk = REQ.comments.map((c, i) => c.talk ? card(c, i) : "").filter(Boolean);
   const old = (REQ.handled || []).map((c) => '<div class="card">' + reqHead(c) + '<div class="meta">' + (c.skipped ? "Geçildi" : "✅ Cevaplandı") + "</div></div>").join("");
   $("#reqList").innerHTML = (split || '<div class="empty">Cevaplanmamış yorum yok.</div>') +
+    (talk.length ? '<details><summary class="meta">💬 Cevapladığın kişilerin sonradan yazdıkları (' + talk.length + ")</summary>" + talk.join("") + "</details>" : "") +
     (old ? '<details><summary class="meta">✅ Cevaplanan ve geçilen yorumlar (' + REQ.handled.length + ")</summary>" + old + "</details>" : "");
   $("#reqList").querySelectorAll("[data-c]").forEach((el) => {
     const c = REQ.comments[Number(el.dataset.c)];

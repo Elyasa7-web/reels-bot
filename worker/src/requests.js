@@ -49,13 +49,24 @@ export function matchSong(text, songs) {
 
 const bare = (name) => String(name || "").replace(/^@/, "").toLowerCase();
 
+/** Is our reply `text` meant for `user`? Without a leading @name it is for whoever wrote before it.
+ *  The name may run into the next word ("@annhaha"), so its start is compared. */
+function meantFor(text, user) {
+  const name = (text.match(/^[\s\u200b]*@([^\s@]+)/) || [])[1];
+  return !name || (Boolean(bare(user)) && name.toLowerCase().startsWith(bare(user)));
+}
+
 /** Viewers' comments of one thread: the top comment and every reply below it, also below our
- *  own question. A reply counts as answered when we wrote later to that person. */
+ *  own question. Answered = we wrote to that person later. `talk` = that person wrote again
+ *  after our answer ("thanks!"), which the panel lists apart from new comments. */
 function threadComments(top, replies) {
   const ours = replies.filter((r) => r.own);
-  const wroteTo = (r) => bare((r.text.match(/^[\s\u200b]*@([^\s@]+)/) || [])[1]) || (top.own ? "" : bare(top.user));
-  const items = replies.filter((r) => !r.own).map((r) => ({ ...r, parent: top.id, parentUser: top.own ? "" : top.user,
-    answered: ours.some((o) => String(o.at) > String(r.at) && wroteTo(o) === bare(r.user)) }));
+  const items = replies.filter((r) => !r.own).map((r) => {
+    const toThem = ours.filter((o) => meantFor(o.text, r.user));
+    const answered = toThem.some((o) => String(o.at) >= String(r.at));
+    const before = toThem.some((o) => /^[\s\u200b]*@/.test(o.text) || bare(r.user) === bare(top.user));
+    return { ...r, parent: top.id, parentUser: top.own ? "" : top.user, answered, ...(!answered && before ? { talk: true } : {}) };
+  });
   return (top.own ? items : [{ ...top, answered: ours.length > 0 }, ...items]).map(({ own, ...c }) => c);
 }
 
