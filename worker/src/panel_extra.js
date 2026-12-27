@@ -10,7 +10,7 @@ nav{display:grid;grid-template-columns:repeat(3,1fr)}@media(min-width:620px){nav
 .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}.tiles div{background:#0f121c;border-radius:12px;padding:10px}
 .tiles b{display:block;font-size:20px}.tiles small{color:var(--mute)}
 .quote{background:#0f121c;border-radius:10px;padding:10px;margin-top:8px;white-space:pre-wrap;word-break:break-word}
-.warn{color:#ffb020}`;
+.meta a{color:var(--acc)}.warn{color:#ffb020}`;
 
 export const EXTRA_TABS = String.raw`
     <button data-tab="requests">📥 İstekler <span id="reqCount"></span></button>
@@ -28,7 +28,7 @@ export const EXTRA_SECTIONS = String.raw`
   <section id="requests" class="hide">
     <div class="card">
       <b>📥 Şarkı istekleri</b>
-      <div class="meta">Videolarının altındaki cevaplanmamış yorumlar. Şarkıyı seçip <b>Onayla ve cevapla</b>'ya bas: şarkı öncelik sırasına girer, cevap yoruma <b>hemen ve herkese açık</b> yazılır. <code>{part}</code> yerine videonun Part numarası gelir. Cevapladıktan sonra o şarkının sırasını değiştirme, Part numarası tutmaz.</div>
+      <div class="meta">Videolarının altındaki bütün yorumlar ve yorumlara yazılan cevaplar. Şarkıyı seçip <b>Onayla ve cevapla</b>'ya bas: şarkı öncelik sırasına girer, cevap yoruma <b>hemen ve herkese açık</b> yazılır. <code>{part}</code> yerine videonun Part numarası gelir. Cevapladıktan sonra o şarkının sırasını değiştirme, Part numarası tutmaz.</div>
       <div id="reqErr" class="meta warn"></div>
       <div class="row"><button id="reqReload">🔄 Yenile</button></div>
     </div>
@@ -43,8 +43,14 @@ export const EXTRA_JS = String.raw`
 const REPLY_DEFAULT = "Your song is on the list 🔥 It will be out in {part}. Thanks for the request!";
 const sendJson = (path, body) => api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 const PLATFORM = { youtube: "▶️ YouTube", instagram: "📸 Instagram" };
-const reqHead = (c) => "<b>" + esc(c.user || "bilinmeyen") + '</b> <span class="pill">' + PLATFORM[c.platform] + '</span><div class="quote">' + esc(c.text) + "</div>";
-let REQ = { comments: [], open: [], lastPart: 0 };
+const reqDate = (at) => { const d = new Date(at); return isNaN(d) ? "" : d.toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
+const reqLink = (c) => c.platform === "youtube" && /^[\w-]{11}$/.test(c.media || "") ? "https://www.youtube.com/watch?v=" + c.media + "&lc=" + encodeURIComponent(c.id)
+  : /^https:\/\/www\.instagram\.com\//.test(c.media || "") ? c.media : "";
+const reqHead = (c) => "<b>" + esc(c.user || "bilinmeyen") + '</b> <span class="pill">' + PLATFORM[c.platform] + "</span>" +
+  '<div class="meta">' + [reqDate(c.at), c.parent ? "↳ " + (c.parentUser ? esc(c.parentUser) + " yorumuna cevap" : "bizim yorumumuza cevap") : "",
+    reqLink(c) ? '<a href="' + esc(reqLink(c)) + '" target="_blank" rel="noopener">videoda aç</a>' : ""].filter(Boolean).join(" · ") + "</div>" +
+  '<div class="quote">' + esc(c.text) + "</div>";
+let REQ = { comments: [], handled: [], open: [], lastPart: 0 };
 const isUploaded = (q) => SONGS.some((s) => s.toLowerCase().includes(q.toLowerCase().replace(/\.\w{2,4}$/, "")));
 // Part number of a song = last posted Part + its place in the queue (a song not in it yet goes last;
 // songs that are not uploaded are skipped by the bot, so they take no number).
@@ -75,23 +81,30 @@ function renderRequests() {
     '<div class="row"><button class="primary" data-a="retry">Cevabı tekrar gönder</button>' +
     '<button class="danger" data-a="cancel">Vazgeç</button></div></div>').join("");
   const options = SONGS.map((s) => "<option>" + esc(s) + "</option>").join("");
-  const card = (c, i) => '<div class="card" data-c="' + i + '">' + reqHead(c) +
+  const card = (c, i) => '<div class="card" data-c="' + i + '">' + reqHead(c) + (c.held
+    ? '<div class="meta warn">⚠️ YouTube bu yorumu bekletiyor, izleyiciler görmüyor. Cevaplamak için önce YouTube Studio → Yorumlar bölümünden onayla.</div><div class="row"><button data-a="skip">Geç</button></div></div>'
+    : cardForm);
+  const cardForm =
     '<label>Şarkı</label><select data-f="song"><option value="">— şarkı seç —</option>' + options + "</select>" +
     '<div class="meta">Listede yoksa önce Müzik sekmesinden yükle, sonra Yenile\'ye bas.</div>' +
     '<label>Yoruma yazılacak cevap</label><input data-f="reply" maxlength="500" value="' + esc(REPLY_DEFAULT) + '"><div class="meta" data-f="final"></div>' +
     '<div class="row"><button class="primary" data-a="approve">✅ Onayla ve cevapla</button><button data-a="skip">Geç</button></div></div>';
   const split = [[true, "🎵 İstek gibi görünenler"], [false, "Diğer yorumlar"]].map(([likely, title]) => {
-    const cards = REQ.comments.map((c, i) => c.likely === likely ? card(c, i) : "").join("");
-    return cards ? (likely ? "<b>" + title + "</b>" + cards : "<details><summary class=\"meta\">" + title + "</summary>" + cards + "</details>") : "";
+    const cards = REQ.comments.map((c, i) => c.likely === likely ? card(c, i) : "").filter(Boolean);
+    return cards.length ? "<b>" + title + " (" + cards.length + ")</b>" + cards.join("") : "";
   }).join("");
-  $("#reqList").innerHTML = split || '<div class="empty">Cevaplanmamış yorum yok.</div>';
+  const old = (REQ.handled || []).map((c) => '<div class="card">' + reqHead(c) + '<div class="meta">' + (c.skipped ? "Geçildi" : "✅ Cevaplandı") + "</div></div>").join("");
+  $("#reqList").innerHTML = (split || '<div class="empty">Cevaplanmamış yorum yok.</div>') +
+    (old ? '<details><summary class="meta">✅ Cevaplanan ve geçilen yorumlar (' + REQ.handled.length + ")</summary>" + old + "</details>" : "");
   $("#reqList").querySelectorAll("[data-c]").forEach((el) => {
-    const c = REQ.comments[Number(el.dataset.c)], song = el.querySelector("[data-f=song]");
+    const c = REQ.comments[Number(el.dataset.c)];
+    el.querySelectorAll("[data-a]").forEach((b) => b.onclick = () => decide(c, b, el.querySelector("[data-f=song]")?.value, el.querySelector("[data-f=reply]")?.value.trim()));
+    if (c.held) return;
+    const song = el.querySelector("[data-f=song]");
     const reply = el.querySelector("[data-f=reply]"), final = el.querySelector("[data-f=final]");
     if (c.song) song.value = c.song;                       // the server's best guess
-    const show = () => { final.textContent = song.value ? "Yazılacak: " + reply.value.replace(/\{part\}/gi, "Part " + partOf(song.value, QUEUE)) : "Şarkıyı seçince Part numarası burada görünür."; };
+    const show = () => { final.textContent = song.value ? "Yazılacak: " + (c.parent && c.user ? "@" + c.user.replace(/^@/, "") + " " : "") + reply.value.replace(/\{part\}/gi, "Part " + partOf(song.value, QUEUE)) : "Şarkıyı seçince Part numarası burada görünür."; };
     song.onchange = show; reply.oninput = show; show();
-    el.querySelectorAll("[data-a]").forEach((b) => b.onclick = () => decide(c, b, song.value, reply.value.trim()));
   });
   $("#reqOpen").querySelectorAll("[data-o]").forEach((el) => el.querySelectorAll("[data-a]").forEach((b) => b.onclick = async () => {
     const c = REQ.open[Number(el.dataset.o)];
@@ -107,7 +120,7 @@ async function decide(c, btn, song, reply) {
   if (approve && !reply) return toast("Cevap boş olamaz");
   btn.disabled = true;
   try {
-    const who = { action: btn.dataset.a, platform: c.platform, id: c.id, user: c.user, text: c.text };
+    const who = { action: btn.dataset.a, platform: c.platform, id: c.id, parent: c.parent, user: c.user, text: c.text };
     if (!approve) await sendJson("requests", who);
     else if (!(await approveRequest(who, song, reply))) return;
     REQ = { ...REQ, comments: REQ.comments.filter((x) => x !== c) };
