@@ -101,3 +101,25 @@ test("a reply is answered in its thread, with the name in front", () => withFetc
   assert.equal((await post(body)).status, 200);
   assert.deepEqual(sent, { parentId: "UgzABCDEFGHIJ", textOriginal: "@ann out in Part 7" });
 }));
+
+test("the owner's own answer is sent as written, once, without a song", async () => {
+  const e = env(AUTH), sent = [];
+  let fail = true;
+  const handler = (url, init) => {
+    if (!url.pathname.endsWith("/comments")) return Response.json({ access_token: "t" });
+    sent.push(JSON.parse(init.body).snippet);
+    return fail ? Response.json({ error: { message: "busy" } }, { status: 500 }) : Response.json({ id: "1" });
+  };
+  const send = async (b) => { const r = await requestsPanelApi("requests", new Request("https://x/", { method: "POST", body: JSON.stringify({ platform: "youtube", id: "UgzABCDEFGHIJ", ...b }) }), e); return [r.status, await r.json()]; };
+  await withFetch(handler, async () => {
+    assert.equal((await send({ action: "reply", reply: " " }))[0], 400);
+    assert.equal((await send({ action: "reply", reply: "out in {part}" }))[0], 400);
+    assert.equal((await send({ action: "reply", reply: "x".repeat(451) }))[0], 400);
+    assert.equal(sent.length, 0);
+    assert.deepEqual((await send({ action: "reply", reply: "Thanks a lot!" }))[1], { ok: false, error: "busy", status: "failed" });
+    fail = false;
+    assert.equal((await send({ action: "retry" }))[1].ok, true);
+    assert.equal((await send({ action: "reply", reply: "again" }))[0], 409);
+    assert.deepEqual(sent, Array(2).fill({ parentId: "UgzABCDEFGHIJ", textOriginal: "Thanks a lot!" }));
+  });
+});

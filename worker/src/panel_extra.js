@@ -28,7 +28,7 @@ export const EXTRA_SECTIONS = String.raw`
   <section id="requests" class="hide">
     <div class="card">
       <b>📥 Şarkı istekleri</b>
-      <div class="meta">Videolarının altındaki bütün yorumlar ve yorumlara yazılan cevaplar. Şarkıyı seçip <b>Onayla ve cevapla</b>'ya bas: şarkı öncelik sırasına girer, cevap yoruma <b>hemen ve herkese açık</b> yazılır. <code>{part}</code> yerine videonun Part numarası gelir. Cevapladıktan sonra o şarkının sırasını değiştirme, Part numarası tutmaz.</div>
+      <div class="meta">Videolarının altındaki bütün yorumlar ve yorumlara yazılan cevaplar. Şarkıyı seçip <b>Onayla ve cevapla</b>'ya bas: şarkı öncelik sırasına girer, cevap yoruma <b>hemen ve herkese açık</b> yazılır. İstek değilse <b>Kendin yaz</b> ile kendi cevabını gönder, kuyruk değişmez. <code>{part}</code> yerine videonun Part numarası gelir. Cevapladıktan sonra o şarkının sırasını değiştirme, Part numarası tutmaz.</div>
       <div id="reqErr" class="meta warn"></div>
       <div class="row"><button id="reqReload">🔄 Yenile</button></div>
     </div>
@@ -76,19 +76,24 @@ function renderRequests() {
   const errs = Object.entries(REQ.errors || {}).filter(([, e]) => e).map(([p, e]) => PLATFORM[p] + " yorumları okunamadı: " + e);
   $("#reqErr").textContent = errs.length ? "⚠️ " + errs.join(" · ") : "";
   $("#reqOpen").innerHTML = REQ.open.map((c, i) => '<div class="card" data-o="' + i + '">' + reqHead(c) +
-    '<div class="meta">🎵 ' + esc(c.song) + "<br>💬 " + esc(c.reply.replace(/\{part\}/gi, "Part " + c.part)) + "</div>" +
-    '<div class="meta warn">⚠️ Şarkı sırada ama cevap gönderilemedi: ' + esc(c.error) + "</div>" +
+    '<div class="meta">' + (c.song ? "🎵 " + esc(c.song) + "<br>" : "") + "💬 " + esc(c.reply.replace(/\{part\}/gi, "Part " + c.part)) + "</div>" +
+    '<div class="meta warn">⚠️ ' + (c.song ? "Şarkı sırada ama cevap gönderilemedi: " : "Cevap gönderilemedi: ") + esc(c.error) + "</div>" +
     '<div class="row"><button class="primary" data-a="retry">Cevabı tekrar gönder</button>' +
     '<button class="danger" data-a="cancel">Vazgeç</button></div></div>').join("");
   const options = SONGS.map((s) => "<option>" + esc(s) + "</option>").join("");
   const card = (c, i) => '<div class="card" data-c="' + i + '">' + reqHead(c) + (c.held
     ? '<div class="meta warn">⚠️ YouTube bu yorumu bekletiyor, izleyiciler görmüyor. Cevaplamak için önce YouTube Studio → Yorumlar bölümünden onayla.</div><div class="row"><button data-a="skip">Geç</button></div></div>'
-    : cardForm);
-  const cardForm =
+    : c.likely && !c.talk ? songForm + fold("✍️ Kendin yaz (şarkı eklemeden)", manualForm(c), c.draft) + skipRow
+    : manualForm(c) + fold("🎵 Şarkı isteği olarak onayla", songForm) + skipRow);
+  const fold = (title, body, open) => '<details style="margin-top:10px"' + (open ? " open" : "") + '><summary class="meta">' + title + "</summary>" + body + "</details>";
+  const skipRow = '<div class="row"><button data-a="skip">Geç</button></div></div>';
+  const manualForm = (c) => '<label>Kendi cevabın (şarkı eklenmez, kuyruk değişmez)</label><textarea data-f="manual" maxlength="450" rows="3" style="min-height:0" placeholder="Cevabını yaz…">' + esc(c.draft || "") + "</textarea>" +
+    '<div class="row"><button class="primary" data-a="reply">💬 Cevabımı gönder</button></div>';
+  const songForm =
     '<label>Şarkı</label><select data-f="song"><option value="">— şarkı seç —</option>' + options + "</select>" +
     '<div class="meta">Listede yoksa önce Müzik sekmesinden yükle, sonra Yenile\'ye bas.</div>' +
     '<label>Yoruma yazılacak cevap</label><input data-f="reply" maxlength="500" value="' + esc(REPLY_DEFAULT) + '"><div class="meta" data-f="final"></div>' +
-    '<div class="row"><button class="primary" data-a="approve">✅ Onayla ve cevapla</button><button data-a="skip">Geç</button></div></div>';
+    '<div class="row"><button class="primary" data-a="approve">✅ Onayla ve cevapla</button></div>';
   const split = [[true, "🎵 İstek gibi görünenler"], [false, "Diğer yorumlar"]].map(([likely, title]) => {
     const cards = REQ.comments.map((c, i) => !c.talk && c.likely === likely ? card(c, i) : "").filter(Boolean);
     return cards.length ? "<b>" + title + " (" + cards.length + ")</b>" + cards.join("") : "";
@@ -102,6 +107,8 @@ function renderRequests() {
     const c = REQ.comments[Number(el.dataset.c)];
     el.querySelectorAll("[data-a]").forEach((b) => b.onclick = () => decide(c, b, el.querySelector("[data-f=song]")?.value, el.querySelector("[data-f=reply]")?.value.trim()));
     if (c.held) return;
+    const manual = el.querySelector("[data-f=manual]");
+    manual.oninput = () => { c.draft = manual.value; };       // kept when the list is drawn again
     const song = el.querySelector("[data-f=song]");
     const reply = el.querySelector("[data-f=reply]"), final = el.querySelector("[data-f=final]");
     if (c.song) song.value = c.song;                       // the server's best guess
@@ -111,12 +118,13 @@ function renderRequests() {
   $("#reqOpen").querySelectorAll("[data-o]").forEach((el) => el.querySelectorAll("[data-a]").forEach((b) => b.onclick = async () => {
     const c = REQ.open[Number(el.dataset.o)];
     b.disabled = true;
-    try { await sendJson("requests", { action: b.dataset.a, platform: c.platform, id: c.id }); toast(b.dataset.a === "retry" ? "Cevap gönderildi ✅" : "Vazgeçildi (şarkı kuyrukta kalır)");
+    try { await sendJson("requests", { action: b.dataset.a, platform: c.platform, id: c.id }); toast(b.dataset.a === "retry" ? "Cevap gönderildi ✅" : c.song ? "Vazgeçildi (şarkı kuyrukta kalır)" : "Vazgeçildi");
       REQ = { ...REQ, open: REQ.open.filter((x) => x !== c) }; renderRequests();
     } catch (e) { b.disabled = false; toast(e.message); }
   }));
 }
 async function decide(c, btn, song, reply) {
+  if (btn.dataset.a === "reply") return sendManual(c, btn);
   const approve = btn.dataset.a === "approve";
   if (approve && !song) return toast("Önce şarkıyı seç");
   if (approve && !reply) return toast("Cevap boş olamaz");
@@ -126,6 +134,20 @@ async function decide(c, btn, song, reply) {
     if (!approve) await sendJson("requests", who);
     else if (!(await approveRequest(who, song, reply))) return;
     REQ = { ...REQ, comments: REQ.comments.filter((x) => x !== c) };
+    renderRequests();
+  } catch (e) { btn.disabled = false; toast(e.message); }
+}
+// The owner's own words: only the comment is answered, no song is picked or queued.
+async function sendManual(c, btn) {
+  const reply = (c.draft || "").trim();
+  if (!reply) return toast("Önce cevabını yaz");
+  btn.disabled = true;
+  try {
+    const who = { platform: c.platform, id: c.id, parent: c.parent, user: c.user, text: c.text };
+    const res = await sendJson("requests", { ...who, action: "reply", reply });
+    if (res.ok) toast("✅ Cevabın gönderildi");
+    else { REQ = { ...REQ, open: [...REQ.open, { ...who, reply, error: res.error }] }; toast("Cevap gönderilemedi, yukarıdan tekrar dene"); }
+    REQ = { ...REQ, comments: REQ.comments.filter((x) => x !== c), handled: res.ok ? [c, ...(REQ.handled || [])] : REQ.handled };
     renderRequests();
   } catch (e) { btn.disabled = false; toast(e.message); }
 }

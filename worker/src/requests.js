@@ -10,7 +10,7 @@ const PREFIX = "req:";
 const KEEP_S = 730 * 86400;             // older comments are read too, so decisions must outlive them
 const YT_PAGES = 6, YT_REPLY_FETCHES = 15, IG_PAGES = 6, IG_COMMENT_PAGES = 10;   // a Worker request may make 50 calls
 const HANDLED_MAX = 150;
-const REPLY_MAX = 500;
+const REPLY_MAX = 500, MANUAL_MAX = 450;       // room for the "@name " in front of an answer to a reply
 const ID_RULE = { youtube: /^[\w.-]{10,100}$/, instagram: /^\d{5,30}$/ };
 const FILLER = new Set(["the", "and", "official", "video", "music", "audio", "lyric", "lyrics", "feat", "remix",
   "song", "please", "you", "this", "with", "for", "can", "version", "live", "mp3"]);
@@ -241,7 +241,8 @@ export const addressed = (rec, message) =>
   (rec.parent && rec.user ? `@${rec.user.replace(/^@/, "")} ${message}` : message).slice(0, REPLY_MAX);
 
 async function answer(env, rec, part) {
-  const error = await postReply(env, rec, addressed(rec, fillReply(rec.reply, part))).catch((e) => e.message);
+  const text = part ? fillReply(rec.reply, part) : rec.reply;             // the owner's own words carry no Part
+  const error = await postReply(env, rec, addressed(rec, text)).catch((e) => e.message);
   const next = { ...rec, part, status: error ? "failed" : "done", error: error || undefined };
   await save(env, next);
   return next;
@@ -262,6 +263,14 @@ export async function requestsPanelApi(path, request, env, songNames) {
   if (b.action === "cancel") {
     await env.KV.delete(keyOf(base));
     return json({ ok: true });
+  }
+  if (b.action === "reply") {                                             // free answer: no song, the queue is not touched
+    const reply = String(b.reply || "").trim();
+    if (!reply || reply.length > MANUAL_MAX) return json({ error: `Cevap 1-${MANUAL_MAX} karakter olmalı` }, 400);
+    if (/\{part\}/i.test(reply)) return json({ error: "{part} sadece şarkı onaylarken kullanılır" }, 400);
+    if ((await env.KV.get(keyOf(base), "json"))?.status === "done") return json({ error: "Bu yorum zaten cevaplandı" }, 409);
+    const next = await answer(env, { ...base, reply });
+    return json({ ok: !next.error, error: next.error, status: next.status });
   }
   if (b.action === "approve") {
     const part = Number(b.part), song = String(b.song || "").trim(), reply = String(b.reply || "").trim();
