@@ -92,3 +92,23 @@ def test_youtube_numbers_survive_a_missing_instagram_permission(tmp_path, monkey
     monkeypatch.setattr(stats, "_yt_numbers", lambda ids: {"v": {"yt_views": 1500}})
     assert stats.collect(path) == 1
     assert json.loads(path.read_text("utf-8"))[0]["stats"]["yt_views"] == 1500
+
+
+def test_every_video_gets_its_youtube_numbers_even_past_50(monkeypatch):
+    import publish_social
+    ids = [f"v{i}" for i in range(120)]
+    monkeypatch.setattr(publish_social, "_bot", lambda *a, **k: {"access_token": "t"})
+    calls = []
+
+    def http(method, url, *a, **k):
+        batch = url.split("&id=")[1].split(",")
+        calls.append(len(batch))
+        if "v50" in batch:                        # one failing batch must not cost the others
+            return 500, {}, b""
+        items = [{"id": i, "statistics": {"viewCount": "7", "likeCount": "1"}} for i in batch]
+        return 200, {}, json.dumps({"items": items}).encode()
+
+    monkeypatch.setattr(publish_social, "_http", http)
+    out = stats._yt_numbers(ids)
+    assert calls == [50, 50, 20]
+    assert set(out) == set(ids[:50] + ids[100:]) and out["v119"] == {"yt_views": 7, "yt_likes": 1}

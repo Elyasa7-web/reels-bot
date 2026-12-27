@@ -25,6 +25,7 @@ MAX_AGE_DAYS = 30
 MIN_AGE_HOURS = 20            # too early to judge a post before this
 EXPLORE = 0.25                # share of picks that ignore the numbers (keep testing new things)
 MIN_SAMPLES = 2               # an option needs this many judged videos before it counts
+YT_BATCH = 50                 # videos.list takes at most 50 ids per call
 RECENT_AVOID = 2              # never reuse a value from the last 2 videos (when enough choices)
 
 
@@ -110,15 +111,16 @@ def _yt_numbers(video_ids: list[str]) -> dict:
     token = res.get("access_token")
     if not token or not video_ids:
         return {}
-    code, _, raw = _http("GET", "https://www.googleapis.com/youtube/v3/videos?part=statistics&id="
-                         + ",".join(video_ids[:50]), headers={"Authorization": f"Bearer {token}"})
-    if code != 200:
-        print("youtube stats: HTTP", code, "(reconnect YouTube in the panel to allow reading views)")
-        return {}
     out = {}
-    for v in json.loads(raw).get("items", []):
-        s = v.get("statistics", {})
-        out[v["id"]] = {"yt_views": int(s.get("viewCount", 0)), "yt_likes": int(s.get("likeCount", 0))}
+    for start in range(0, len(video_ids), YT_BATCH):
+        code, _, raw = _http("GET", "https://www.googleapis.com/youtube/v3/videos?part=statistics&id="
+                             + ",".join(video_ids[start:start + YT_BATCH]), headers={"Authorization": f"Bearer {token}"})
+        if code != 200:
+            print("youtube stats: HTTP", code, "(reconnect YouTube in the panel to allow reading views)")
+            continue
+        for v in json.loads(raw).get("items", []):
+            s = v.get("statistics", {})
+            out[v["id"]] = {"yt_views": int(s.get("viewCount", 0)), "yt_likes": int(s.get("likeCount", 0))}
     return out
 
 
