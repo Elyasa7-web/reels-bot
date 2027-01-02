@@ -19,9 +19,10 @@ def test_instagram_caption_has_song_and_at_most_5_hashtags():
 
 def test_youtube_title_has_no_hashtag_and_fits_limit_even_for_long_names():
     title = _meta(stem="X" * 300)["youtube"]["title"]
-    assert len(title) <= 95 and "#" not in title and title.endswith("…")
-    title = _meta()["youtube"]["title"]                 # searchable words first, then the song
-    assert "42" in title and "Rings" in title and "Artist - Song" in title
+    assert len(title) <= 95 and "#" not in title
+    title = _meta()["youtube"]["title"]
+    assert "42" in title and "Rings" in title and "Artist" not in title   # a question, no spoiler
+    assert "Artist - Song" in _meta()["youtube"]["description"]
 
 
 def test_long_story_goes_to_youtube_only_short_captions_elsewhere():
@@ -81,3 +82,25 @@ def test_every_story_is_told_once_before_any_repeats():
         told.append(stories.pick(rnd, ["hexagon", "music"], stories.used_this_round(told))["id"])
     assert len(set(told)) == len(stories.STORIES)           # a full round, no repeats
     assert stories.used_this_round(told) == []               # then it starts over
+
+
+def test_song_names_lose_upload_leftovers_but_keep_the_version():
+    from social_meta import clean_song
+    for raw, want in {
+        "east coast [avhK06MdPn4]": "east coast",
+        "Roar - Christmas Kids (Lyrics) [9o0pXI5jkyg]": "Roar - Christmas Kids",
+        "YNW Melly - Murder On My Mind [Official Video]": "YNW Melly - Murder On My Mind",
+        "BTS (방탄소년단) Butter Official MV": "BTS (방탄소년단) Butter",
+        "The Rare Occasions  Notion Official Music Video": "The Rare Occasions Notion",
+        "Seafret - Atlantis (Official Sped Up Version)": "Seafret - Atlantis (Sped Up Version)",
+        "Dion Timmer - Shiawase (VIP) [Monstercat Release]": "Dion Timmer - Shiawase (VIP)",
+        "Powfu - death bed (coffee for your head) (Official Video) ft. beabadoobee": "Powfu - death bed (coffee for your head) ft. beabadoobee",
+        "KYLE - iSpy feat. Lil Yachty [Official Music Video]": "KYLE - iSpy feat. Lil Yachty",
+        "【Ado】うっせぇわ": "【Ado】うっせぇわ", "(Official Video)": "(Official Video)",
+    }.items():
+        assert clean_song(raw) == want
+
+
+def test_the_title_asks_and_ends_with_the_part():
+    title = social_meta.build("hook", "Artist - Song", 1.0, 1500, [], random.Random(1), 83)["youtube"]["title"]
+    assert ("?" in title or title.startswith("Name")) and title.endswith("· Part 83")

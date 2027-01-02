@@ -32,5 +32,25 @@ def test_ball_size_comes_from_the_config():
     assert make_reel._game_mode({"ball_radius_px": 17}, "classic")[2] == 17
 
 
-def test_screen_shows_only_the_counter():
-    assert not render.SHOW_PROGRESS and not render.SHOW_HOOK
+def _hook_frame(removed: int, **fx):
+    from types import SimpleNamespace
+    from PIL import Image
+    render._G.clear()
+    render._G.update(fx=fx, fonts={}, scene=SimpleNamespace(rings=100), theme={"neon": (255, 0, 0)})
+    img = Image.new("RGB", (540, 960))
+    render._draw_hook(img, SimpleNamespace(outro=-1.0, removed=removed))
+    return np.asarray(img)
+
+
+def test_the_question_is_there_from_the_start_and_the_answer_only_at_the_end():
+    texts = {"hook": "DO YOU KNOW THIS SONG?", "answer": "Artist - Song"}
+    question, still, answer = (_hook_frame(n, **texts) for n in (0, 90, 96))
+    assert question[:300].max() == 255 and np.array_equal(question, still)      # white question, no spoiler
+    assert not np.array_equal(question, answer) and not question[400:].any()
+    assert _hook_frame(0, requested=True)[600:].any() and not render.SHOW_PROGRESS
+
+
+def test_a_name_the_font_cannot_draw_gives_no_answer_line():
+    assert make_reel._song_label("Radiohead - Creep [avhK06MdPn4]", 1.0) == "Radiohead - Creep"
+    assert make_reel._song_label("【Ado】うっせぇわ", 1.0) == ""
+

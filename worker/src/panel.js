@@ -165,7 +165,7 @@ ${EXTRA_SECTIONS}
       <label>Adet</label><input id="rCount" type="number" min="1" max="5" value="1">
       <label>Şarkı (boş = kuyruk / rastgele)</label><input id="rSong" placeholder="ör. stressed out">
       <label>Başlangıç (boş = otomatik nakarat)</label><input id="rStart" placeholder="ör. 1:05">
-      <label>Süre sn (boş = 45-55)</label><input id="rSec" type="number" min="10" max="90">
+      <label>Süre sn (boş = 26-30)</label><input id="rSec" type="number" min="10" max="90">
       <div class="row"><button id="runBtn" class="primary">▶️ Üretimi başlat</button></div>
     </div>
     <div class="card"><b>Son çalışmalar</b><div id="runs" class="list"></div></div>
@@ -443,7 +443,7 @@ function renderQueue() {
     return '<div class="card" data-i="' + i + '" style="background:#0f121c"><b>#' + (i + 1) + (i === 0 ? " · ▶ sıradaki" : "") + "</b>" +
       "<label>Şarkı</label>" + songSel + missing +
       '<div class="row"><div><label>Başlangıç (dk:sn)</label><input data-k="start" placeholder="viral kısım" value="' + esc(it.start) + '"></div>' +
-      '<div><label>Süre (sn)</label><input data-k="seconds" type="number" min="20" max="90" placeholder="45-55" value="' + esc(it.seconds) + '"></div></div>' +
+      '<div><label>Süre (sn)</label><input data-k="seconds" type="number" min="20" max="90" placeholder="26-30" value="' + esc(it.seconds) + '"></div></div>' +
       '<div class="row"><div>' + selectHtml("theme", it.theme) + "</div><div>" + selectHtml("rings", it.rings) + "</div></div>" +
       '<div class="row"><div>' + selectHtml("balls", it.balls) + "</div><div>" + selectHtml("shape", it.shape) + "</div></div>" +
       '<div class="row"><div>' + selectHtml("mode", it.mode) + "</div><div>" + selectHtml("speed", it.speed) + "</div></div>" +
@@ -464,7 +464,7 @@ function renderNext() {
   const it = QUEUE.find((q) => q.song);
   const name = (k) => (Q_OPTS[k].find(([v]) => v === (it && it[k])) || ["", "Rastgele"])[1];
   $("#nextInfo").innerHTML = it
-    ? "🎵 <b>" + esc(it.song) + "</b><br>Başlangıç: " + (esc(it.start) || "viral kısım") + " · Süre: " + (esc(it.seconds) || "45-55") + " sn<br>" +
+    ? "🎵 <b>" + esc(it.song) + "</b><br>Başlangıç: " + (esc(it.start) || "viral kısım") + " · Süre: " + (it.seconds && +it.seconds !== 40 ? esc(it.seconds) : "26-30") + " sn<br>" +
       ["theme", "rings", "balls", "shape", "mode", "speed"].map((k) => Q_LABEL[k] + ": " + name(k)).join(" · ")
     : "🎲 Öncelik sırası boş: bot rastgele bir şarkı seçecek.";
   renderSearch();

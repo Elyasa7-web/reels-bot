@@ -92,15 +92,65 @@ def chorus_drop(samples: np.ndarray) -> float:
     return float((lo + int(np.argmax(rise[lo:hi]))) * hop / SR)
 
 
+DROP_LEAD_S = 0.5              # the first escape is planned this far into the clip
+
+
 def best_segment(samples: np.ndarray, seconds: float) -> float:
-    """Start (s) of the clip: a short build-up, then the viral part (chorus / drop)
-    kicks in within the first seconds — people swipe away before a 10 s intro ends."""
+    """Start (s) of the clip: the viral part (chorus / drop) kicks in almost at once —
+    about 45 % of the feed swipes away during the first seconds."""
     total = len(samples) / SR
     if total <= seconds + 1:
         return 0.0
     drop = chorus_drop(samples)
-    lead = float(np.clip(seconds * 0.12, 3.0, 7.0))
-    return float(np.clip(drop - lead, 0.0, total - seconds))
+    return float(np.clip(drop - DROP_LEAD_S, 0.0, total - seconds))
+
+
+CHORUS_SHARE_OK = (0.15, 0.85)  # replay data that marks everything (or nothing) says nothing
+FLAT_SONG_DB = 2.0
+CHORUS_BELOW_DB = 3.0          # 2 s loudness this close to the clip's loud part = chorus
+
+
+def chorus_mask(samples: np.ndarray, fps: int, n: int, replay: np.ndarray | None = None) -> np.ndarray:
+    """(n,) bool per frame: the chorus / drop, where the music must never be muffled: the part
+    people replay the most when YouTube knows it, else the loud part of the clip."""
+    if replay is not None and len(replay):
+        played = np.interp(np.linspace(0, 1, n), np.linspace(0, 1, len(replay)), replay) > 0.5
+        if CHORUS_SHARE_OK[0] < played.mean() < CHORUS_SHARE_OK[1]:
+            return played
+    hop = SR // 10
+    m = len(samples) // hop
+    if m < 25:
+        return np.zeros(n, bool)
+    power = (samples[: m * hop].reshape(m, hop).astype(float) ** 2).mean(axis=1)
+    db = 10 * np.log10(np.convolve(np.pad(power, (10, 10), mode="edge"), np.ones(21) / 21, "valid") + 1e-12)
+    at = np.minimum(np.arange(n) * 10 // fps, m - 1)
+    if np.percentile(db, 90) - np.percentile(db, 15) < FLAT_SONG_DB:
+        return np.zeros(n, bool)                        # no chorus can be told apart: the planner picks the calmest spots
+    # fairly even songs: the quieter 40 % still counts as "not the chorus"
+    return (db >= max(np.percentile(db, 90) - CHORUS_BELOW_DB, np.percentile(db, 40)))[at]
+
+
+OPENING_SEARCH_S = 12.0        # how far the start may move to open on a loud moment
+OPENING_LISTEN_S = 2.5         # what a viewer hears before deciding to swipe
+OPENING_BELOW_DB = 2.0         # this close to the loud part counts as full sound
+
+
+def loud_opening(samples: np.ndarray, start: float, seconds: float) -> float:
+    """Move `start` forward to the first moment that is as loud as the clip's loud part, so
+    the video does not open with a quiet verse. Just before the jump, never in the middle."""
+    hop = SR // 4
+    last = min(start + OPENING_SEARCH_S, len(samples) / SR - seconds)
+    part = samples[int(start * SR): int((start + OPENING_SEARCH_S + seconds) * SR)]
+    n = len(part) // hop
+    k = int(OPENING_LISTEN_S * SR / hop)
+    if last <= start or n <= k:
+        return start
+    power = (part[: n * hop].reshape(n, hop).astype(float) ** 2).mean(axis=1)
+    level = 10 * np.log10(np.convolve(power, np.ones(k) / k, "valid") + 1e-12)
+    tries = level[: int((last - start) * SR / hop) + 1]
+    good = np.flatnonzero(tries >= np.percentile(level, 85) - OPENING_BELOW_DB)
+    best = int(good[0]) if len(good) else int(np.argmax(tries))
+    return start + best * hop / SR
 
 
 BEAT_HOP = 256                 # onset envelope resolution: 256 / 22050 ≈ 11.6 ms

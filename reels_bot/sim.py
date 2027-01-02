@@ -118,15 +118,16 @@ def _beat_in(beats: np.ndarray, lo: int, hi: int, weight: np.ndarray | None = No
     return int(cand[np.argmax(weight[np.clip(cand, 0, len(weight) - 1)])])
 
 
-INTRO_S = (3.0, 4.6)          # trapped + muffled opening, then the first drop
-PAUSE_S = (2.2, 3.6)          # trapped break between two escapes
-MIN_OPEN_S, MIN_FINALE_S = 5.5, 8.0
+INTRO_S = (0.3, 0.9)          # the first escape comes at once: feed viewers swipe away from a still opening
+PAUSE_S = (1.5, 2.4)          # trapped break between two escapes: short, or viewers get bored
+MIN_OPEN_S, MIN_FINALE_S = 2.5, 5.0
+CHORUS_SHARE = 0.15           # a break may touch the chorus only this much (at its edges)
 PLAN_TRIES = 3000
 
 
 def _pause_count(play_s: float) -> int:
-    """Few, long escapes: about one trapped break per 13 s (none in very short clips)."""
-    return max(0, min(3, int((play_s - 5) / 13)))
+    """Two trapped breaks in a normal clip, three in a long one (none in very short clips)."""
+    return max(0, min(3, int((play_s - 4) / 9)))
 
 
 def fun_curve(energy: np.ndarray, n: int, fps: int, replay: np.ndarray | None = None) -> np.ndarray:
@@ -142,12 +143,23 @@ def fun_curve(energy: np.ndarray, n: int, fps: int, replay: np.ndarray | None = 
     return 0.6 * r + 0.4 * loud
 
 
+def _fill_opening_beats(grid: np.ndarray) -> np.ndarray:
+    """The beat tracker often misses the first beats of a clip: count back from the first
+    one it found, so the opening escape can land on an early beat."""
+    if len(grid) < 4:
+        return grid
+    period = float(np.median(np.diff(grid)))
+    early = np.round(grid[0] - period * np.arange(1, int((grid[0] - 1) / period) + 1)).astype(int)
+    return np.concatenate([early[::-1], grid])
+
+
 def plan_windows(energy: np.ndarray, fps: int, play_s: float, rnd: random.Random,
                  rate_range: tuple[float, float], beats: np.ndarray | None = None,
-                 replay: np.ndarray | None = None) -> list[Window]:
+                 replay: np.ndarray | None = None, chorus: np.ndarray | None = None) -> list[Window]:
     """The ball escapes (loud, clear music) in the song's most enjoyable parts and is
-    trapped (muffled) in the rest: a short intro, 2-4 LONG escapes, the finale last.
-    Tries many layouts on the beat grid and keeps the one with the best contrast."""
+    trapped (muffled) in the rest: an escape right away, 2-4 LONG escapes, the finale last.
+    `chorus` marks the frames where the ball may not be trapped: when two breaks do not fit
+    outside it, there are fewer. Tries many layouts on the beat grid and keeps the one with the best contrast."""
     n = int(play_s * fps)
     fun = fun_curve(energy, n, fps, replay)
     k = max(1, fps // 3)
@@ -157,7 +169,7 @@ def plan_windows(energy: np.ndarray, fps: int, play_s: float, rnd: random.Random
     punch = cs[np.minimum(idx + max(1, fps // 10), n)] - cs[idx]     # loudness jump right after a frame
     punch = punch / max(1e-6, float(punch.max()))
     grid = np.asarray(beats if beats is not None else [], int)
-    grid = grid[(grid > 0) & (grid < n)]
+    grid = _fill_opening_beats(grid[(grid > 0) & (grid < n)])
     if len(grid) < 4:
         grid = np.arange(fps // 4, n, max(1, fps // 4))
     total = np.concatenate([[0.0], np.cumsum(fun)])
@@ -166,9 +178,13 @@ def plan_windows(energy: np.ndarray, fps: int, play_s: float, rnd: random.Random
         return int(grid[np.argmin(np.abs(grid - t))])
 
     shrink = min(1.0, play_s / 16)                    # short test clips keep the same proportions
-    pauses, best, best_score = _pause_count(play_s), None, -1e9
-    for _ in range(PLAN_TRIES):
-        cuts = [snap(rnd.uniform(*INTRO_S) * shrink * fps)]
+    sung = np.zeros(n + 1) if chorus is None else np.concatenate([[0.0], np.cumsum(chorus[:n])])
+    wanted, best, best_score = _pause_count(play_s), None, (-1, -1e9)
+    for i in range(PLAN_TRIES):
+        pauses = wanted - i * (wanted + 1) // PLAN_TRIES
+        if pauses < best_score[0]:
+            break                                     # a layout with more breaks already fits
+        cuts = [snap(rnd.uniform(*INTRO_S) * fps)]
         for t in sorted(rnd.uniform(cuts[0] / fps, play_s) for _ in range(pauses)):
             cuts += [snap(t * fps), snap((t + rnd.uniform(*PAUSE_S)) * fps)]
         cuts.append(n)
@@ -178,10 +194,12 @@ def plan_windows(energy: np.ndarray, fps: int, play_s: float, rnd: random.Random
             continue
         if any(s2 - e1 < 0.8 * PAUSE_S[0] * fps for (_, e1), (s2, _) in zip(spans, spans[1:])):
             continue
+        if any(sung[s2] - sung[e1] > CHORUS_SHARE * (s2 - e1) for (_, e1), (s2, _) in zip(spans, spans[1:])):
+            continue
         opened = sum(total[e1] - total[s1] for s1, e1 in spans)
         frames = sum(e1 - s1 for s1, e1 in spans)
         contrast = opened / frames - (total[n] - opened) / max(1, n - frames)
-        score = contrast + 0.3 * float(np.mean([punch[s1] for s1, _ in spans]))
+        score = (pauses, contrast + 0.3 * float(np.mean([punch[s1] for s1, _ in spans])))
         if score > best_score:
             best, best_score = spans, score
     if best is None:                                  # clip too short for any layout
@@ -435,8 +453,42 @@ def _aim(court: Court, launches: list, due: int, gap: float | None, dt: float) -
     return best[1:]
 
 
+COUNTDOWN = 5                 # the last rings break one by one, each on a beat
+COUNTDOWN_MAX_S = 2.7
+STEP_FRAMES = 7               # a countdown ring moves in just before its beat
+
+
+def countdown_beats(beats: np.ndarray, finale: Window, fps: int = 60) -> tuple:
+    """Frames on which the counter shows 5, 4, 3, 2, 1 (0 comes at the end of the finale).
+    Slow songs count from 3, so the countdown never drags."""
+    near = [int(b) for b in beats if finale.start < b < finale.end - STEP_FRAMES]
+    length = finale.end - finale.start
+    for count in (COUNTDOWN, 3):
+        picked = tuple(near[-count:])
+        if len(picked) == count and finale.end - picked[0] <= min(COUNTDOWN_MAX_S * fps, length * 0.5):
+            return picked
+    return ()
+
+
+def fit_countdown(windows: list[Window], countdown: tuple) -> list[Window]:
+    """The finale gets fewer rings when its end is a slow countdown: same pace before it."""
+    if not countdown:
+        return windows
+    last = windows[-1]
+    share = (countdown[0] - last.start) / (last.end - last.start)
+    return windows[:-1] + [Window(last.start, last.end, max(20, round(last.rings * share) + len(countdown)))]
+
+
+def _countdown_rings(f: int, beats: tuple, target: int, end: int) -> float:
+    """Rings broken at frame f of the countdown: one per beat, sliding in right before it."""
+    done = sum(b <= f for b in beats)                  # 1 when the first beat was reached
+    following = beats[done] if done < len(beats) else end - 1
+    slide = max(0.0, 1 - (following - f) / STEP_FRAMES)
+    return target - len(beats) + done - 1 + 0.98 * slide * slide
+
+
 def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
-             outro_s: float) -> list[FrameState]:
+             outro_s: float, countdown: tuple = ()) -> list[FrameState]:
     """The rings only drift slowly; the BALL is what we choose. At every launch many
     directions are tried and the one that bounces into the open gap exactly when the
     next escape window (the music drop) starts is kept."""
@@ -464,7 +516,7 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
     trail: list[tuple] = []
     particles: list[list] = []
     impacts: list[list] = []          # [angle, age] for wall light ripples
-    flash, openness, squash, squash_ang, shock_age = 0.0, 0.0, 0.0, 0.0, 9.0
+    flash, openness, squash, squash_ang, shock_age = 0.0, 1.0, 0.0, 0.0, 9.0   # opens loud
     states: list[FrameState] = []
 
     def gap_at(k: int, r: float) -> float:
@@ -499,7 +551,10 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
         # ---------------- ball
         if playing and escaping:
             removed_prev = int(removed_f)
-            removed_f = min(esc_target, removed_f + esc_rate * dt)
+            held = countdown if w_idx == len(windows) - 1 else ()
+            removed_f = min(esc_target - len(held), removed_f + esc_rate * dt)
+            if held and f >= held[0]:
+                removed_f = _countdown_rings(f, held, esc_target, win.end)
             if win and f >= win.end - 1:
                 removed_f = float(esc_target)        # no float leftovers: exactly done on the beat
             k = int(removed_f)
@@ -551,13 +606,15 @@ def simulate(scene: Scene, windows: list[Window], fps: int, play_s: float,
                 esc_ang = math.atan2(ball.p[1], ball.p[0])
                 esc_target = done_rings + win.rings
                 # last ring on the frame before win.end (a beat)
-                esc_rate = win.rings / max(int(0.6 * fps), win.end - f - 1) * fps
+                held = countdown if w_idx == len(windows) - 1 else ()
+                until = held[0] if held else win.end - 1
+                esc_rate = (win.rings - len(held)) / max(int(0.6 * fps), until - f) * fps
         else:
             removed_f = float(scene.rings)
             escaping = False
         ball, radius, others = court.balls[0], court.radius, court.balls[1:]
 
-        target_open = 1.0 if (escaping or not playing) else 0.0
+        target_open = 1.0 if (escaping or not playing or w_idx == 0) else 0.0
         openness += (target_open - openness) * (0.55 if target_open > openness else 0.25)
         trail = ([tuple(ball.p)] + trail)[:14] if playing else trail[1:]
         other_trails = [([tuple(o.p)] + tr)[:14] if playing else tr[1:] for o, tr in zip(others, other_trails)]

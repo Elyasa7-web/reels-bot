@@ -19,7 +19,7 @@ SEARCH_RESULTS = 6
 MAX_LENGTH_DIFF_S = 4.0       # same recording: lengths within a few seconds
 SKIP_INTRO_S = 8.0            # everybody "replays" the first seconds: ignore them
 SMOOTH_S = 6.0                # peak of a ~6 s stretch, not one spiky segment
-LEAD_S = 4.0                  # start a little before the peak so it hits early
+LEAD_S = SMOOTH_S / 2         # the clip opens right where the most replayed stretch begins
 TIMEOUT_S = 45
 NOISE = re.compile(r"\((?:official|lyrics?|audio|video|visualizer|hd|4k)[^)]*\)|\[[^\]]*\]", re.I)
 

@@ -41,7 +41,7 @@ def _plan(seconds: float = 50, seed: int = 1):
 def test_every_breakout_starts_and_ends_on_a_beat():
     grid, play_s, windows = _plan()
     assert 2 <= len(windows) <= 4                    # a few LONG escapes, not many short ones
-    assert all(w.end - w.start >= 5 * FPS for w in windows) and windows[0].start >= 2.5 * FPS
+    assert all(w.end - w.start >= 5 * FPS for w in windows) and windows[0].start <= 1.2 * FPS
     for w in windows[:-1]:
         assert w.start in grid and w.end in grid
     assert windows[-1].start in grid and windows[-1].end == int(play_s * FPS)   # finale ends with the music
@@ -65,8 +65,8 @@ def test_ball_breaks_out_on_the_planned_beat():
 
 
 def test_start_number_is_round():
-    assert _round_rings(1554) == 1500 and _round_rings(2300) == 2500 and _round_rings(400) == 1000
-    assert all(r % 500 == 0 for r in ROUND_RINGS)
+    assert _round_rings(1554) == 1500 and _round_rings(688) == 700 and _round_rings(120) == 300
+    assert all(r % 100 == 0 for r in ROUND_RINGS)
 
 
 def test_rings_never_spin_or_jump():

@@ -33,10 +33,10 @@ def test_hype_gain_lowers_verse_and_keeps_chorus():
     assert chorus_ratio > 0.95         # full level
 
 
-def test_best_segment_puts_drop_a_quarter_in():
+def test_best_segment_opens_right_before_the_drop():
     sr = audio.SR
     t = np.arange(int(120 * sr)) / sr
     amp = np.where((t > 60) & (t < 90), 0.6, 0.08)
     samples = (amp * np.sin(2 * np.pi * 330 * t)).astype(np.float32)
     start = audio.best_segment(samples, 45.0)
-    assert 49.0 <= start <= 56.0       # drop at 60 s, lead 5-10 s
+    assert 57.0 <= start <= 60.5       # drop at 60 s: no long build-up

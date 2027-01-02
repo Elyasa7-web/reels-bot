@@ -16,7 +16,7 @@ on:
         description: "Başlangıç, ör. 1:05 (boş = otomatik)"
         default: ""
       seconds:
-        description: "Süre sn (boş = 45-55 rastgele)"
+        description: "Süre sn (boş = 26-30 rastgele)"
         default: ""
       footage:
         description: "Arka plan görüntüsü ekle (true/false)"

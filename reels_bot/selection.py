@@ -30,6 +30,7 @@ class Pick:
     start_fixed: bool = False     # start typed by the user: never replaced by YouTube data
 
 
+OLD_LENGTH_S = 40.0   # the former standard length, stored in many queue lines: means "the normal length" now
 EXTRA_KEYS = {"balls", "shape", "mode", "seconds", "speed"}
 
 
@@ -41,6 +42,8 @@ def parse_extras(parts: list[str]) -> dict:
         key, value = key.strip().lower(), value.strip()
         if key in EXTRA_KEYS and value and value != "rastgele":
             out[key] = float(value) if key in ("seconds", "speed") else value
+    if out.get("seconds") == OLD_LENGTH_S:
+        del out["seconds"]
     return out
 
 

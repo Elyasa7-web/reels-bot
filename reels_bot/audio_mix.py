@@ -138,6 +138,24 @@ def add_impact_sounds(mix: np.ndarray, states: list, fps: int, gain_db: float, r
     return out
 
 
+LOOP_BLEND_S = 0.35
+LOOP_MAX_DROP_DB = 6.0         # a quieter lead-in (a pause in the song) would sound like a hole
+
+
+def loop_tail(music: np.ndarray, lead_in: np.ndarray) -> np.ndarray:
+    """Replace the end of the clip with the music that comes right BEFORE its start, so the
+    sound runs on without a gap when the Short loops."""
+    k = len(lead_in)
+    if not k or k >= len(music):
+        return music
+    rms = [float(np.sqrt((x ** 2).mean())) + 1e-9 for x in (lead_in, music[-k:])]
+    if 20 * np.log10(rms[0] / rms[1]) < -LOOP_MAX_DROP_DB:
+        return music                                          # the song simply plays on to the end
+    ramp = np.clip(np.arange(k) / (LOOP_BLEND_S * MIX_SR), 0, 1).astype(np.float32)[:, None]
+    tail = music[-k:] * np.sqrt(1 - ramp) + lead_in * np.sqrt(ramp)
+    return np.concatenate([music[:-k], tail])
+
+
 def finish(mix: np.ndarray, fade_in: float, fade_out: float, target_lufs_rms_db: float) -> np.ndarray:
     n = len(mix)
     env = np.ones(n, np.float32)

@@ -12,7 +12,7 @@ from scipy.ndimage import gaussian_filter
 import effects
 import footage
 import look
-from sim import FrameState, Scene, shape_norm, wall_scale
+from sim import COUNTDOWN, FrameState, Scene, shape_norm, wall_scale
 
 # fill = ring colour, trap = border light while the ball is inside, neon = while it escapes
 THEMES = {
@@ -42,7 +42,7 @@ BLOOM_SCALE = 4
 MUSIC_REACTIVE = True     # beat waves, bass-driven neon and ball glow, loudness-driven brightness
 CLEAN_SCENE = True        # no speed lines, dust, star dust or shake: smooth like the top reels
 SHOW_PROGRESS = False     # thin bar at the top
-SHOW_HOOK = False         # opening text ("WAIT FOR THE DROP")
+SHOW_HOOK = True          # question at the top, from the first frame on: every million-view ball Short has one
 BLOOM_FROM = 0.85         # only the ball and the border glow; the filled rings stay crisp
 BALL_STYLE = "white"      # "white": clean glowing ball (2026-12-18); "classic": coloured + sparkles
 
@@ -75,7 +75,8 @@ def init_worker(w: int, h: int, scene: Scene, theme_name: str, audio: dict, fx: 
         tear_l=look.ragged_edges(len(scene.offsets), np.random.default_rng(scene.seed + 11)),
         tear_r=look.ragged_edges(len(scene.offsets), np.random.default_rng(scene.seed + 12)),
         grain=effects.make_grain(h, w, scene.seed),
-        fonts={},
+        fonts={}, base_theme=th,
+        zones=look.make_zones(th, scene.rings, max(0, len(scene.offsets) - scene.rings)),
     )
     ann = np.flatnonzero(((r > scene.inner_r - 40) & (r < scene.inner_r + 90)).ravel())
     _G.update(ann_idx=ann, ann_r=r.ravel()[ann], ann_theta=_G["theta"].ravel()[ann])
@@ -112,7 +113,8 @@ def render_frame(args: tuple[int, FrameState]) -> bytes:
     env, beat = float(au["env"][j]), float(au["beat"][j])
     spec = au.get("spectrum")
     bass = float(np.mean(spec[j, :3])) if spec is not None and len(spec) else 0.0
-    _G.update(beat_now=beat, bass=bass)
+    _G.update(beat_now=beat, bass=bass,
+              theme={**_G["base_theme"], "neon": look.zone_neon(_G["zones"], min(st.s_disp, _G["scene"].rings - 1))})
     if st.outro >= 0:
         buf = _draw_outro(j, st)
         # the counter stays on "0" through the burst, then the loop dissolves into "2000"
@@ -142,16 +144,41 @@ def render_frame(args: tuple[int, FrameState]) -> bytes:
         pop = max(0.0, 1 - st.shock_age / 0.35) + 0.07 * beat        # counter "pops" on breakouts
         if st.outro >= 0:
             pop = 1.6 * max(0.0, 1 - st.outro / 0.25)                 # "0" slams in with the burst
-        ImageDraw.Draw(img).text((_G["cx"], _G["cy"]), text, font=_font(120 * (1 + 0.22 * pop)),
-                                 fill=(232, 232, 236), anchor="mm")
-        if SHOW_HOOK and st.outro < 0:
-            _draw_hook(img, st.t)
+        left = _G["scene"].rings - st.removed
+        size = COUNTDOWN_TEXT if st.outro < 0 and left <= COUNTDOWN else 1.0   # 5 4 3 2 1 fill the core
+        pop += look.zone_kick(_G["zones"], st.s_disp, _G["scene"].rings)
+        scene_only = img.copy()
+        ImageDraw.Draw(img).text((_G["cx"], _G["cy"]), text, font=_font(120 * size * (1 + 0.22 * pop)),
+                                 fill=(240, 240, 244), anchor="mm")
+        _ball_over_text(img, scene_only, st)
+    if SHOW_HOOK:
+        _draw_hook(img, st)
     # seamless loop: the last moments dissolve into the very first frame
     loop = _G["fx"].get("loop_from", 2.0)
     if st.outro >= loop:
         a = _smooth((st.outro - loop) / max(1e-6, 1 - loop))
         img = Image.blend(img, _first_frame(), a)
     return img.tobytes()
+
+
+COUNTDOWN_TEXT = 2.1          # the last numbers are this much bigger
+BALL_CLEAR = 2.3              # ball radii kept free of the number, so the ball is never lost in it
+
+
+def _ball_over_text(img: Image.Image, scene_only: Image.Image, st: FrameState) -> None:
+    """Put the ball and its glow back in front of the number."""
+    z = _G.get("zoom", 1.0)
+    radius = st.ball_r or _G["scene"].ball_r
+    for x, y in [st.ball[:2]] + [e[:2] for e in st.extra]:
+        if math.isnan(x) or st.outro >= 0:
+            continue
+        r = int(radius * BALL_CLEAR) + 8
+        x0, y0 = int(_G["cx"] + x * z) - r, int(_G["cy"] + y * z) - r
+        ys, xs = np.mgrid[0: 2 * r, 0: 2 * r]
+        dist = np.hypot(xs - r, ys - r)
+        mask = np.clip((radius * BALL_CLEAR - dist) / 7 + 0.5, 0, 1) * 255
+        img.paste(scene_only.crop((x0, y0, x0 + 2 * r, y0 + 2 * r)), (x0, y0),
+                  Image.fromarray(mask.astype(np.uint8)))
 
 
 def _add_speed_lines(buf: np.ndarray, st: FrameState, idx: int) -> None:
@@ -208,34 +235,49 @@ def render_frame_noloop(st0: FrameState) -> bytes:
         _G["fx"]["loop_from"] = keep
 
 
-HOOK_SECONDS = 1.8              # opening question only, then the screen is clean
+HOOK_Y, HOOK_SIZE, HOOK_WIDTH = 0.155, 76, 0.84      # clear of the apps' own buttons
+REQUEST_Y = 0.72
 
 
-def _draw_hook(img: Image.Image, t: float) -> None:
-    """Opening hook text: pops in, holds, fades out — keeps viewers watching."""
-    hook = _G["fx"].get("hook")
-    if not hook or t >= HOOK_SECONDS:
-        return
-    pop_in = min(1.0, t / 0.25)
-    fade = 1.0 if t < HOOK_SECONDS - 0.4 else max(0.0, (HOOK_SECONDS - t) / 0.4)
-    scale = 0.7 + 0.3 * (1 - (1 - pop_in) ** 3) + 0.04 * math.sin(t * 6)
-    font = _font(70 * scale)
-    d = ImageDraw.Draw(img)
-    words, lines, cur = hook.split(), [], ""
-    for w in words:                                   # wrap to ~85% of the width
-        trial = (cur + " " + w).strip()
-        if d.textlength(trial, font=font) > _G["w"] * 0.85 and cur:
-            lines.append(cur)
-            cur = w
+def _wrap(d: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, width: float) -> list[str]:
+    lines = [""]
+    for word in text.split():
+        trial = f"{lines[-1]} {word}".strip()
+        if lines[-1] and d.textlength(trial, font=font) > width:
+            lines.append(word)
         else:
-            cur = trial
-    lines.append(cur)
-    v = int(255 * fade)
-    y = _G["h"] * 0.2 - (len(lines) - 1) * 40 * scale
-    for line in lines:
-        d.text((_G["cx"], y), line, font=font, fill=(v, v, v), anchor="mm",
-               stroke_width=5, stroke_fill=(0, 0, 0))
-        y += 84 * scale
+            lines[-1] = trial
+    return lines
+
+
+def _draw_block(img: Image.Image, text: str, y: float, size: int, fill: tuple) -> None:
+    """Centred bold text with a black outline, at most three lines."""
+    d = ImageDraw.Draw(img)
+    font = _font(size)
+    width = img.width * HOOK_WIDTH
+    count = len(_wrap(d, text, font, width))
+    while len(_wrap(d, text, font, width * 0.94)) == count and width > 100:
+        width *= 0.94                                     # even lines: no single word left alone
+    lines = _wrap(d, text, font, width)[:3]
+    for i, line in enumerate(lines):
+        d.text((img.width / 2, y + (i - (len(lines) - 1) / 2) * size * 1.14), line, font=font, fill=fill,
+               anchor="mm", stroke_width=max(3, size // 11), stroke_fill=(0, 0, 0))
+
+
+def _draw_hook(img: Image.Image, st: FrameState) -> None:
+    """The question stays until the countdown; then its answer, the song's name, takes its place."""
+    fx, h = _G["fx"], img.height
+    hook, answer = fx.get("hook"), fx.get("answer")
+    ending = st.outro >= 0 or _G["scene"].rings - st.removed <= COUNTDOWN
+    if st.outro >= fx.get("loop_from", 2.0):
+        return                                            # the first frame, with the question, fades in
+    if answer and ending:
+        neon = tuple(int(90 + 0.65 * v) for v in _G["theme"]["neon"])
+        _draw_block(img, answer, h * HOOK_Y, HOOK_SIZE - 12, neon)
+    elif hook:
+        _draw_block(img, hook, h * HOOK_Y, HOOK_SIZE, (255, 255, 255))
+    if fx.get("requested"):
+        _draw_block(img, "REQUESTED IN THE COMMENTS", h * REQUEST_Y, 44, (255, 255, 255))
 
 
 def _footage_picture(idx: int) -> np.ndarray | None:
@@ -333,9 +375,7 @@ def _draw_sprites(st: FrameState) -> np.ndarray:
         _draw_trail(d, trail, hue2, radius, z)
         if BALL_STYLE != "white":
             _draw_ball(d, x * z, y * z, radius, hue2, bdir, 1.18, 0.88, st.open, st.t + 1.0)
-    if BALL_STYLE == "white" and st.open > 0.5 and st.outro < 0:
-        _draw_escape_tail(d, st, radius, z)
-    else:
+    if BALL_STYLE != "white":
         _draw_trail(d, st.trail, st.hue, radius, z)
     # squash on impact (flattened along the wall normal), stretch along velocity in flight
     if st.squash > 0.05:
@@ -344,6 +384,8 @@ def _draw_sprites(st: FrameState) -> np.ndarray:
         axis, a_s, b_s = st.ball_dir, 1.18, 0.88
     if BALL_STYLE == "white":
         buf = np.asarray(img, np.float32) / 255 * (look.rim_colour(g["theme"], 1.0) * 0.6 + np.float32(0.4))
+        if st.open > 0.05 and st.shock_age < 9 and st.outro < 0:
+            _paint_escape_tail(buf, st, radius, z)
         for x, y, bdir, _trail in st.extra:             # other balls: same orb, no squash
             if not math.isnan(x):
                 _paint_orb(buf, x * z, y * z, radius, bdir, 1.18, 0.88)
@@ -382,19 +424,31 @@ def _draw_comet(d: ImageDraw.ImageDraw, pts: tuple, radius: float, z: float, str
             d.ellipse((cx + x - rr, cy + y - rr, cx + x + rr, cy + y + rr), fill=(v, v, v))
 
 
-def _draw_escape_tail(d: ImageDraw.ImageDraw, st: FrameState, radius: float, z: float) -> None:
-    """The ball rides on the border while the rings rush inward past it: its tail points
-    back to the core, with a few loose flecks torn off the end."""
+TAIL_PX = 150.0
+
+
+def _paint_escape_tail(buf: np.ndarray, st: FrameState, radius: float, z: float) -> None:
+    """The ball rides on the border while the rings rush inward past it: a smooth flame
+    points back to the core, drawn per pixel so it has no steps."""
+    g = _G
     bx, by = st.ball
     dist = max(1.0, math.hypot(bx, by))
     ux, uy = bx / dist, by / dist
-    length = 125.0 * st.open * (1 + 0.15 * math.sin(st.t * 23))
-    _draw_comet(d, tuple((bx - ux * length * i / 17, by - uy * length * i / 17) for i in range(18)), radius, z)
-    rng = np.random.default_rng(int(st.t * 15))                 # new flecks 15 times a second
-    for q, side, ln in zip(rng.uniform(0.75, 1.5, 9), rng.normal(0, 7.0, 9), rng.uniform(5, 15, 9)):
-        x, y = _G["cx"] + (bx - ux * length * q - uy * side) * z, _G["cy"] + (by - uy * length * q + ux * side) * z
-        v = int(190 * (1.6 - q))
-        d.line((x, y, x - ux * ln, y - uy * ln), fill=(v, v, v), width=4)
+    length = TAIL_PX * st.open * (1 + 0.10 * math.sin(st.t * 23))
+    px, py, ext = g["cx"] + bx * z, g["cy"] + by * z, int(TAIL_PX * 1.15 + radius * 2)
+    x0, x1 = max(0, int(px) - ext), min(g["w"], int(px) + ext)
+    y0, y1 = max(0, int(py) - ext), min(g["h"], int(py) + ext)
+    ys, xs = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    dx, dy = xs - np.float32(px), ys - np.float32(py)
+    q = -(dx * np.float32(ux) + dy * np.float32(uy)) / np.float32(length)       # 0 at the ball, 1 at the tip
+    side = np.abs(dy * np.float32(ux) - dx * np.float32(uy) + np.sin(q * 7 - np.float32(st.t * 16)) * q * 5)
+    width = np.float32(radius * 0.95) * np.clip(1 - q, 0, 1) ** np.float32(0.8)
+    fade = np.clip(1 - q, 0, 1) ** np.float32(1.4) * (q > -0.05)
+    core = np.exp(-(side / np.maximum(width * np.float32(0.62), np.float32(0.8))) ** 2) * fade
+    glow = np.exp(-(side / np.maximum(width * np.float32(1.9), np.float32(2.0))) ** 2) * fade * np.float32(0.4)
+    neon = np.array(g["theme"]["neon"], np.float32) / 255
+    patch = buf[y0:y1, x0:x1]
+    np.maximum(patch, core[..., None] * (neon * np.float32(0.45) + np.float32(0.55)) + glow[..., None] * neon, out=patch)
 
 
 def _paint_orb(buf: np.ndarray, bx: float, by: float, radius: float,
@@ -481,7 +535,7 @@ def _draw_outro(j: int, st: FrameState) -> np.ndarray:
 
 
 BURST_SPARKS = 360
-BURST_FLASH = 0.09            # outro fraction (~0.27 s) of the white flash
+BURST_FLASH = 0.18            # outro fraction (~0.25 s) of the white flash
 BURST_LIFE = 0.75             # outro fraction until the sparks have faded
 
 

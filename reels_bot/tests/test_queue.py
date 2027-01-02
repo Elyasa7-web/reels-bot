@@ -39,3 +39,8 @@ def test_song_not_uploaded_is_skipped_but_kept(tmp_path):
     pick = selection.choose(cfg, tmp_path, None, None)
     assert pick.track.name == "Dani California.mp3"
     assert "missing song" in (tmp_path / "queue.txt").read_text("utf-8")
+
+
+def test_the_old_standard_length_means_the_normal_length():
+    assert "seconds" not in selection.parse_extras(["seconds=40"])
+    assert selection.parse_extras(["seconds=45", "balls=growing"]) == {"seconds": 45.0, "balls": "growing"}

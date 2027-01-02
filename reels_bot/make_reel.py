@@ -30,7 +30,7 @@ import numpy as np
 import selection
 import yt_heat
 import render
-from sim import Scene, Window, build_offsets, plan_windows, simulate
+from sim import Scene, Window, build_offsets, countdown_beats, fit_countdown, plan_windows, simulate
 
 # Top quality: crf 16 capped at 20 Mbps (Instagram's Reels limit is 25 Mbps / 300 MB,
 # TikTok 4 GB, YouTube far more) - a 60 s reel is ~110-150 MB, within every limit.
@@ -72,6 +72,8 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
         start = wanted_start / speed        # user time is in the original song
         if start >= song_len - 5:
             raise SystemExit(f"Başlangıç ({wanted_start:.0f}s) şarkının sonuna çok yakın ({song_len * speed:.0f}s).")
+    if not pick.start_fixed:
+        start = audio.loud_opening(samples, start, seconds)
     seconds = min(seconds, song_len - start)
     play_s = seconds - outro
     n_frames = int(play_s * fps) + int(outro * fps)
@@ -83,9 +85,16 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     log.info("beats: %d (%.0f BPM)", len(beat_frames),
              60 * fps / float(np.median(np.diff(beat_frames))) if len(beat_frames) > 2 else 0)
     replay_open = yt_heat.open_curve(heatmap, start * speed, seconds, speed)
+    ends = beat_frames[beat_frames > (play_s - 1.5) * fps]
+    if len(ends):                                                  # the counter reaches 0 on a beat
+        play_s = (min(int(ends[-1]), int(play_s * fps)) + 0.01) / fps
+    chorus = audio.chorus_mask(seg, fps, int(play_s * fps), replay_open)
     windows = plan_windows(feats["env"], fps, play_s, rnd,
                            (cfg["break_rate_min"], cfg["break_rate_max"]), beat_frames,
-                           replay=None if replay_open is None else replay_open[:int(play_s / yt_heat.BLOCK_S)])
+                           replay=None if replay_open is None else replay_open[:int(play_s / yt_heat.BLOCK_S)],
+                           chorus=chorus)
+    countdown = countdown_beats(beat_frames, windows[-1], fps)
+    windows = fit_countdown(windows, countdown)
     # an exact count from the user, else a round start number (1000, 1500, 2000 …) — reads
     # better on the cover and in the counter than 1554
     wanted = opts.rings or pick.rings or _round_rings(sum(w.rings for w in windows))
@@ -113,7 +122,7 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     log.info("track=%s speed=%.2f start=%.1fs (song time %.1fs) len=%.1fs rings=%d theme=%s",
              track.name, speed, start, start * speed, seconds, scene.rings, theme)
 
-    states = simulate(scene, windows, fps, play_s, outro)
+    states = simulate(scene, windows, fps, play_s, outro, countdown)
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     base = out_dir / f"{stamp}_{theme}"
     mix_wav = base.with_suffix(".wav")
@@ -125,12 +134,15 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
     foot_file = base.with_suffix(".footage.npy")
     episode = _next_episode(history) if opts.remove_song or opts.preview else None   # daily series number
     fx["episode"] = episode
-    fx["hook"] = stats.weighted_choice(cfg.get("hook_overlays") or [""], "hook") if render.SHOW_HOOK else ""
+    hook = stats.weighted_choice(cfg.get("hook_overlays") or [""], "hook") if render.SHOW_HOOK else ""
+    fx["hook"] = hook.replace("{rings}", str(scene.rings))
+    fx["answer"] = _song_label(track.stem, speed)
+    fx["requested"] = bool(pick.from_queue_line) or getattr(opts, "requested", False)   # the queue = viewers' requests
     fx["theme2"] = theme                                               # one colour from start to end
     fx["finale_start"] = windows[-1].start
     fx["trail"] = stats.weighted_choice(["comet", "rainbow", "fire", "glow"], "trail")
     fx["first_state"] = states[0]
-    fx["loop_from"] = 0.72                                                   # outro fraction
+    fx["loop_from"] = 0.3        # outro fraction: 0 bursts, then it melts straight into the first frame
     auto_dir = ROOT / "broll_auto"
     if opts.footage:                          # a picture inside the rings only when "Görüntü ekle" is ticked
         clips = footage.list_clips(ROOT / "broll")
@@ -171,7 +183,7 @@ def make_one(cfg: dict, opts: argparse.Namespace) -> Path:
         track.unlink(missing_ok=True)
     _append_history(history, {"time": stamp, "track": track.name, "video": video.name,
                               "theme": theme, "rings": scene.rings, "speed": speed,
-                              "song_start_s": round(start * speed, 2), "hook": fx.get("hook"),
+                              "song_start_s": round(start * speed, 2), "hook": hook,
                               "mode": mode, "shape": shape, "balls": variant, "trail": fx.get("trail"), "theme2": fx.get("theme2"),
                               "episode": episode, "seconds": round(seconds, 1),
                               "story": story["id"]})
@@ -189,6 +201,12 @@ def _scene_cuts(beats_s: np.ndarray, seconds: float) -> list[float]:
             cuts.append(float(t))
             last = float(t)
     return cuts
+
+
+def _song_label(stem: str, speed: float) -> str:
+    """Song name for the screen: only characters the counter font can draw, else no answer line."""
+    name = social_meta.clean_song(stem) + (" (Sped Up)" if speed != 1.0 else "")
+    return name if all(ord(c) < 0x250 or c in "’‘“”–—" for c in name) else ""
 
 
 MIN_SONG_S = 10.0             # anything shorter is a damaged upload, not a song
@@ -248,7 +266,7 @@ def _cover_frame(states: list, fin, fps: int) -> int:
     return fin.start + (fin.end - fin.start) // 3
 
 
-ROUND_RINGS = (1000, 1500, 2000, 2500, 3000)
+ROUND_RINGS = tuple(range(300, 1000, 100)) + (1000, 1500, 2000)
 
 
 def _round_rings(natural: int) -> int:
@@ -295,13 +313,19 @@ def _choose_speed(cfg: dict, opts: argparse.Namespace) -> float:
     return cfg["speedup_factor"] if random.random() < cfg["speedup_probability"] else 1.0
 
 
+EDGE_FADE_S = 0.01            # only against clicks: the clip starts at full volume
+
+
 def _build_soundtrack(cfg: dict, track: Path, start: float, seconds: float, speed: float,
                       states: list, outro_from: int, out: Path,
                       replay_open: np.ndarray | None = None) -> None:
     """Muffled while the ball is trapped, loud and bright when rings break,
     and the whole mix swells up in the song's viral part (chorus / drop)."""
     fps = cfg["fps"]
-    music = audio_mix.load_segment(track, start, seconds, speed, audio.speed_filter)
+    lead = cfg["outro_seconds"] if start >= cfg["outro_seconds"] else 0.0      # music before the clip, for the loop
+    music = audio_mix.load_segment(track, start - lead, seconds + lead, speed, audio.speed_filter)
+    cut = int(lead * audio_mix.MIX_SR)
+    music = audio_mix.loop_tail(music[cut:], music[:cut])
     hype = audio_mix.hype_curve(music)
     log.info("viral part: %.0f%% of the clip", 100 * float((hype > 0.5).mean()))
     if cfg.get("chorus_muffle", False):
@@ -320,7 +344,8 @@ def _build_soundtrack(cfg: dict, track: Path, start: float, seconds: float, spee
     if cfg.get("impact_sounds", False):
         root = random.choice([392.0, 440.0, 493.9, 523.3, 587.3])   # G4..D5
         mix = audio_mix.add_impact_sounds(mix, states, fps, cfg.get("impact_gain_db", -20.0), root)
-    mix = audio_mix.finish(mix, 0.15, cfg["outro_seconds"] * 0.8, cfg["loudness_db"])
+    fade_out = EDGE_FADE_S if lead else cfg["outro_seconds"] * 0.8
+    mix = audio_mix.finish(mix, EDGE_FADE_S, fade_out, cfg["loudness_db"])
     audio_mix.write_wav(mix, out)
 
 
@@ -328,14 +353,14 @@ def _encode(cfg: dict, scene: Scene, theme: str, feats: dict, fx: dict, states: 
             audio_file: Path, video: Path, thumb: Path, thumb_idx: int) -> None:
     w, h, fps = cfg["width"], cfg["height"], cfg["fps"]
     step = cfg.get("frame_step", 1)                              # previews draw every 2nd frame
-    size = f"scale=-2:{cfg['out_height']}:" if cfg.get("out_height") else "scale="
+    size = f"scale=-2:{cfg['out_height']}:flags=lanczos:" if cfg.get("out_height") else "scale="
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{w}x{h}", "-r", str(fps // step), "-i", "-", "-i", str(audio_file),
            # BT.709 conversion + tags: without them platforms guess BT.601 and colours look washed out
            "-vf", f"{size}out_color_matrix=bt709:out_range=tv,format=yuv420p,"
                   "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv",
            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
-           "-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-level:v", "4.2",
+           "-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-level:v", "5.1",
            "-crf", str(cfg["crf"]), "-maxrate", MAX_BITRATE, "-bufsize", BUFSIZE,
            "-g", str(fps // 2), "-bf", "2",                      # keyframe every 0.5 s (platform spec)
            "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-shortest", "-movflags", "+faststart", str(video)]

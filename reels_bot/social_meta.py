@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 from pathlib import Path
 
 ACCOUNT = "@whisperr.music"
@@ -51,7 +52,7 @@ MOOD_LINES = [
 BASE_YT_HASHTAGS = ["#shorts", "#satisfying", "#ballsimulation"]
 # Every post asks for the next song: comments push reach, and the answers fill the queue.
 SONG_ASKS = [
-    "🎶 Which song should be next? Write it in the comments 👇",
+    "🎶 Did you know this one? Write the next song in the comments 👇",
     "🎶 Drop the next song in the comments 👇",
     "🎶 Next song? You choose — comment below 👇",
 ]
@@ -66,35 +67,42 @@ YT_CTAS = [
 ]
 
 
+# upload leftovers in file names: "[9o0pXI5jkyg]", "(Official Music Video)", "Official MV", "(Lyrics)"
+_JUNK_WORDS = r"(?:official|music video|lyrics?|lyric video|visuali[sz]er|audio|video|mv|hd|4k|monstercat)"
+_JUNK = [re.compile(r"\s*\[[\w-]{11}\]\s*$"),
+         re.compile(rf"\s*[\(\[](?![^)\]]*(?:remix|sped up|slowed|live|cover))[^)\]]*\b{_JUNK_WORDS}\b[^)\]]*[\)\]]", re.I),
+         re.compile(r"\s+official\s+(?:music\s+video|lyric\s+video|video|audio|mv)\s*$", re.I)]
+
+
+def clean_song(stem: str) -> str:
+    """The song's name as people write it; the file name itself when nothing would be left."""
+    name = stem
+    for junk in _JUNK:
+        name = junk.sub("", name)
+    name = re.sub(r"\bofficial (?=sped up|slowed)", "", name, flags=re.I)
+    return re.sub(r"\s{2,}", " ", name).strip(" -_") or stem
+
+
 def _song_label(track_stem: str, speed: float) -> str:
-    return track_stem + (" (Sped Up)" if speed != 1.0 else "")
+    return clean_song(track_stem) + (" (Sped Up)" if speed != 1.0 else "")
 
 
 def _dedupe(tags: list[str]) -> list[str]:
     return list(dict.fromkeys(t for t in tags if t))
 
 
-def _fit_title(hook: str, song: str) -> str:
-    """'<Hook> | <song>', trimmed so it never exceeds the YouTube limit."""
-    title = f"{hook} | {song}"
-    if len(title) <= YT_TITLE_MAX:
-        return title
-    room = YT_TITLE_MAX - len(hook) - 4
-    return f"{hook} | {song[:max(room, 0)].rstrip()}…"[:YT_TITLE_MAX]
-
-
-# Searchable YouTube titles: the words people type ("satisfying", "ball", "rings")
-# come first, the song name follows so song searches find the video too.
+# The title asks and does not tell: the biggest ball channel uses one question ("Which song is
+# the bouncing ball playing?") for its 20-50 million view Shorts. The song's name is in the
+# description and at the end of the video.
 YT_TITLES = [
-    "Ball Escapes {rings} {shape}Rings 🤯",
-    "Can This Ball Break {rings} {shape}Rings?",
-    "{rings} {shape}Rings vs 1 Bouncing Ball 😮",
-    "Satisfying Ball Escape: {rings} {shape}Rings",
+    "Do You Know This Song? 🎵 Ball vs {rings} {shape}Rings",
+    "Can You Guess the Song? 🎵 {rings} {shape}Rings Escape",
+    "Which Song Is Breaking These {rings} {shape}Rings? 🎧",
+    "Name This Song Before the Ball Escapes {rings} {shape}Rings 😮",
 ]
 YT_TITLES_TWO = [
-    "2 Balls vs {rings} {shape}Rings 🤯",
-    "Can 2 Balls Break {rings} {shape}Rings?",
-    "Two Bouncing Balls Escape {rings} {shape}Rings 😮",
+    "Do You Know This Song? 🎵 2 Balls vs {rings} {shape}Rings",
+    "Can You Guess the Song? 🎵 2 Balls, {rings} {shape}Rings",
 ]
 
 
@@ -140,7 +148,7 @@ def build(hook: str, track_stem: str, speed: float, rings: int,
         # posted by the bot right after publishing (pin it in the app) — keeps the caption clean
         "first_comment": f"{ask}\n{rnd.choice(IG_CTAS)}",
         "youtube": {
-            "title": _fit_title(f"{day}{title}", song),
+            "title": f"{title}{f' · Part {episode}' if episode else ''}"[:YT_TITLE_MAX],
             "description": _assemble([hook, info, f"{ask}\n{rnd.choice(YT_CTAS)}", " ".join(yt_hashtags)],
                                      YT_DESC_MAX, story, 1),
             "categoryId": "24",                          # Entertainment
