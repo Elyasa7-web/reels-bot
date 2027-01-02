@@ -87,7 +87,8 @@ def post_youtube(path: Path, title: str, description: str,
         return
     meta = {
         "snippet": {"title": title[:95], "description": description[:4900],
-                    "categoryId": category},
+                    "categoryId": category,
+                    "defaultLanguage": "en", "defaultAudioLanguage": "en"},
         "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False},
     }
     size = path.stat().st_size
